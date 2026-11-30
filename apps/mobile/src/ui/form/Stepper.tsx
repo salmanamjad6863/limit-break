@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { View } from 'react-native';
 import { useTheme } from '@/theme';
 import { PressableScale } from '../motion/PressableScale';
@@ -28,7 +28,9 @@ export function Stepper({
   const { c, radius, spacing } = useTheme();
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const latest = useRef(value);
-  latest.current = value;
+  useEffect(() => {
+    latest.current = value;
+  }, [value]);
 
   const clampRound = (v: number) => Math.min(max, Math.max(min, Math.round(v / step) * step));
   const bump = (dir: 1 | -1) => onChange(clampRound(latest.current + dir * step));
@@ -43,12 +45,30 @@ export function Stepper({
     timer.current = null;
   };
 
-  const Btn = ({ dir }: { dir: 1 | -1 }) => (
+
+  return (
+    <View style={{ backgroundColor: c.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: c.border, padding: spacing[3], gap: spacing[2] }}>
+      <Text variant="label" dim>{label}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <StepButton dir={-1} label={label} onPress={() => bump(-1)} onLongPress={() => startRepeat(-1)} onPressOut={stop} />
+        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing[1] }}>
+          <Text variant="stat" style={{ fontSize: 36, lineHeight: 40 }}>{format(value)}</Text>
+          {unit ? <Text variant="label" dim>{unit}</Text> : null}
+        </View>
+        <StepButton dir={1} label={label} onPress={() => bump(1)} onLongPress={() => startRepeat(1)} onPressOut={stop} />
+      </View>
+    </View>
+  );
+}
+
+function StepButton({ dir, label, onPress, onLongPress, onPressOut }: { dir: 1 | -1; label: string; onPress: () => void; onLongPress: () => void; onPressOut: () => void }) {
+  const { c, radius } = useTheme();
+  return (
     <PressableScale
       haptic="tap"
-      onPress={() => bump(dir)}
-      onLongPress={() => startRepeat(dir)}
-      onPressOut={stop}
+      onPress={onPress}
+      onLongPress={onLongPress}
+      onPressOut={onPressOut}
       accessibilityRole="button"
       accessibilityLabel={`${dir > 0 ? 'Increase' : 'Decrease'} ${label}`}
       style={{
@@ -57,19 +77,5 @@ export function Stepper({
       }}>
       <Icon name={dir > 0 ? 'add' : 'remove'} size={22} color={c.accentGlow} />
     </PressableScale>
-  );
-
-  return (
-    <View style={{ backgroundColor: c.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: c.border, padding: spacing[3], gap: spacing[2] }}>
-      <Text variant="label" dim>{label}</Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Btn dir={-1} />
-        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing[1] }}>
-          <Text variant="stat" style={{ fontSize: 36, lineHeight: 40 }}>{format(value)}</Text>
-          {unit ? <Text variant="label" dim>{unit}</Text> : null}
-        </View>
-        <Btn dir={1} />
-      </View>
-    </View>
   );
 }

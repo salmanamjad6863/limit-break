@@ -13,7 +13,15 @@ export interface Deps {
   /** crash reporting hook (Sentry in production); never receives request bodies */
   reportError?: (error: unknown, context: Record<string, unknown>) => void;
   /** private object storage (Supabase Storage) — signed URLs only */
-  storage?: { signUpload: (bucket: string, path: string) => Promise<string>; signRead: (bucket: string, path: string, seconds: number) => Promise<string>; remove?: (bucket: string, path: string) => Promise<void> };
+  storage?: {
+    signUpload: (bucket: string, path: string) => Promise<string>;
+    signRead: (bucket: string, path: string, seconds: number) => Promise<string>;
+    remove?: (bucket: string, path: string) => Promise<void>;
+    /** base64 + content type of a private object (image moderation) */
+    read?: (bucket: string, path: string) => Promise<{ data: string; mediaType: string }>;
+  };
+  /** photo moderation (Claude vision); absent = trust-level rule, newer accounts' photos wait for a moderator */
+  imageClassifier?: import('../modules/community/moderation').ImageClassifier;
   /** user ids allowed to review A/S trial videos */
   moderatorIds?: string[];
   /** removes the Supabase auth user (admin API); absent in tests/dev without a service key */
@@ -26,6 +34,10 @@ export interface Deps {
   debriefWriter?: DebriefWriter;
   /** barcode → raw Open Food Facts JSON (injected so tests never hit the network) */
   lookupBarcode?: (barcode: string) => Promise<unknown>;
+  /** USDA FoodData Central search (USDA_API_KEY); absent = built-in catalog only */
+  searchUsda?: (q: string, dataType: string) => Promise<unknown>;
+  /** shared secret for POST /internal/jobs/* (CRON_SECRET); absent = jobs disabled */
+  cronSecret?: string;
 }
 
 export type AppEnv = {

@@ -3,8 +3,7 @@ import type { WorkoutEdits } from '@lb/engine';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
-import { LayoutAnimationConfig, LinearTransition } from 'react-native-reanimated';
-import Animated from 'react-native-reanimated';
+import Animated, { LayoutAnimationConfig, LinearTransition } from 'react-native-reanimated';
 import { exerciseById, exerciseName, useTrainingProfile, useWorkoutPlan, useWorkoutSession } from '@/features/training';
 import { estimateKcal, ExerciseRow, LevelChip, ModeBar, setsRepsText } from '@/features/training/TrainCards';
 import { ExerciseMedia, MuscleMap } from '@/features/visuals';
@@ -165,7 +164,7 @@ export default function WorkoutPreview() {
           {w.lightened ? (
             <Text variant="caption" color={c.warning}>Lighter session: fewer sets and an easier effort target. Recovery is training too.</Text>
           ) : (
-            <Text variant="caption" muted>Optional. If you're tired, the coach lightens today's session.</Text>
+            <Text variant="caption" muted>Optional. If you’re tired, the coach lightens today’s session.</Text>
           )}
         </Card>
       </Appear>

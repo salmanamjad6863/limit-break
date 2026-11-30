@@ -81,7 +81,7 @@ describe('avatar forge', () => {
     const app = appOf(prisma);
     const res = await app.request('/avatar', { headers: auth });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.essence).toBe(100);
     expect(body.loadout.body).toBe('body-standard');
     expect(body.catalog.some((c: any) => c.id === 'body-standard' && c.owned)).toBe(true);
@@ -98,7 +98,7 @@ describe('avatar forge', () => {
       body: JSON.stringify({ cosmeticId: 'hair-wind', spendId }),
     });
     expect(buy1.status).toBe(200);
-    expect((await buy1.json()).catalog.find((c: any) => c.id === 'hair-wind').owned).toBe(true);
+    expect(((await buy1.json()) as any).catalog.find((c: any) => c.id === 'hair-wind').owned).toBe(true);
     expect(state.essence).toBe(60);
 
     const buy2 = await app.request('/avatar/buy', {
@@ -113,7 +113,7 @@ describe('avatar forge', () => {
       body: JSON.stringify({ slot: 'hair', cosmeticId: 'hair-wind' }),
     });
     expect(equip.status).toBe(200);
-    expect((await equip.json()).loadout.hair).toBe('hair-wind');
+    expect(((await equip.json()) as any).loadout.hair).toBe('hair-wind');
   });
 
   it('blocks rank-locked cosmetics', async () => {

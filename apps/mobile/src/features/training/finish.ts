@@ -3,6 +3,7 @@ import { refreshAchievements } from '@/features/achievements/api';
 import { computeWorkoutRewards, gameDate, rpeZone, type FinishedSet } from '@lb/engine';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCelebrations } from '@/features/celebrations';
+import { syncWorkoutToHealth } from '@/features/health';
 import { applyLocalXp, chainLevelsFrom, progressionKeys, useLocalHunter, useMe, useProgress } from '@/features/progression';
 import { useSession as useAuthSession } from '@/features/session';
 import { api, unwrap } from '@/lib/api';
@@ -106,6 +107,7 @@ export function useFinishWorkout() {
       useProgress.getState().bumpCalLevels(chainLevelsFrom(working.filter((s) => (s.reps ?? 0) >= 5).map((s) => s.exerciseId)));
       qc.invalidateQueries({ queryKey: progressionKeys.all });
       t.addXp(date, granted);
+      syncWorkoutToHealth({ startedAt: input.startedAt, finishedAt: input.finishedAt, name: session.name });
 
       enqueue(rewards as Reward[]);
       refreshAchievements();

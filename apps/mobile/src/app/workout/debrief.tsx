@@ -25,6 +25,8 @@ export default function Debrief() {
   const [notes, setNotes] = useState('');
   const [result, setResult] = useState<FinishSummary | null>(null);
 
+  // when the debrief opened: the session length, read once (not on every render)
+  const [openedAt] = useState(() => Date.now());
   const stats = useMemo(() => {
     if (!active) return null;
     const entries = Object.entries(active.logs).flatMap(([k, list]) => list.map((e) => ({ ...e, exerciseId: active.exercises[Number(k)]!.exerciseId })));
@@ -32,10 +34,10 @@ export default function Debrief() {
     return {
       sets: working.length,
       volume: Math.round(working.reduce((v, e) => v + (e.loadKg ?? 0) * (e.reps ?? 0), 0)),
-      minutes: Math.max(1, Math.round((Date.now() - Date.parse(active.startedAt)) / 60000)),
+      minutes: Math.max(1, Math.round((openedAt - Date.parse(active.startedAt)) / 60000)),
       exercises: new Set(working.map((e) => e.exerciseId)).size,
     };
-  }, [active]);
+  }, [active, openedAt]);
 
   if (!active && !result) return <Redirect href="/train" />;
 
@@ -79,7 +81,7 @@ export default function Debrief() {
           <Card>
             <Text variant="heading">Next time</Text>
             <Text variant="callout" dim>
-              The coach uses today's reps and effort to set your next loads. Hit the top of the rep range at your target effort
+              The coach uses today’s reps and effort to set your next loads. Hit the top of the rep range at your target effort
               and the weight goes up.
             </Text>
           </Card>
@@ -93,7 +95,7 @@ export default function Debrief() {
       header={<ScreenHeader title="Finish workout" onBack={() => router.replace('/workout/session')} />}
       footer={
         <>
-          {finish.error ? <Text variant="caption" color={c.danger}>Couldn't save. Check your connection and try again.</Text> : null}
+          {finish.error ? <Text variant="caption" color={c.danger}>Couldn’t save. Check your connection and try again.</Text> : null}
           <Button
             label={finish.isPending ? 'Saving…' : 'Save workout'}
             icon="checkmark"

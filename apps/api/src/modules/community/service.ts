@@ -6,10 +6,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type {
   CommentDto, CommentsResponse, CommunityMeResponse, CreateCommentInput, CreatePostInput, FeedResponse, FeedTab, HunterCardDto,
-  MilestonePayload, ModerationItem, PostDto, PostMediaDto, PublicProfileResponse, ReportInput, SignPostMediaResponse, Sticker,
+  MilestonePayload, ModerationItem, PostDto, PostMediaDto, ProfilePhotoStatus, PublicProfileResponse, ReportInput, SignPostMediaResponse, SignProfilePhotoResponse, Sticker,
   UpdateCommunityProfileInput, WorkoutCard,
 } from '@lb/contracts';
-import type { PrismaClient } from '@lb/db';
+import type { Prisma, PrismaClient } from '@lb/db';
 import { displayStat, powerLevel } from '@lb/engine';
 import type { Deps } from '../../lib/types';
 import { getWorkout } from '../workouts/service';
@@ -31,6 +31,8 @@ export interface CommunityCtx {
   extraWords?: string[];
   /** private object storage for photo posts; absent = photos can't be uploaded or shown */
   storage?: Deps['storage'];
+  /** Claude vision photo check; absent = the trust-level rule */
+  imageClassifier?: Deps['imageClassifier'];
 }
 
 type Rank = HunterCardDto['rank'];
@@ -103,17 +105,24 @@ function visibleTo(userId: string, rel: { hidden: string[]; following: string[] 
 
 /* ---------------- hunter cards ---------------- */
 
-export async function hunterCards(prisma: PrismaClient, ids: string[]): Promise<Map<string, HunterCardDto>> {
+/** Storage used to sign profile-photo URLs on hunter cards; set once by createApp. */
+let cardStorage: Deps['storage'];
+export const setCardPhotoStorage = (storage: Deps['storage']) => {
+  cardStorage = storage;
+};
+
+export async function hunterCards(prisma: PrismaClient, ids: string[], storage: Deps['storage'] = cardStorage): Promise<Map<string, HunterCardDto>> {
   const unique = [...new Set(ids)];
   if (!unique.length) return new Map();
   const rows = await prisma.publicProfile.findMany({
     where: { userId: { in: unique } },
     select: {
-      userId: true, handle: true,
+      userId: true, handle: true, photoKey: true, photoStatus: true,
       profile: { select: { heroId: true, heroClass: true, title: true, avatarLoadout: { select: { frame: true, aura: true } }, state: { select: { level: true, rank: true, str: true, agi: true, end: true, vit: true, spi: true } } } },
     },
   });
   const out = new Map<string, HunterCardDto>();
+  const urls = new Map(await Promise.all(rows.filter((r) => r.photoKey && r.photoStatus === 'visible').map(async (r) => [r.userId, await photoUrl(storage, r.photoKey!)] as const)));
   for (const r of rows) {
     const s = r.profile.state;
     const level = s?.level ?? 1;
@@ -124,6 +133,7 @@ export async function hunterCards(prisma: PrismaClient, ids: string[]): Promise<
       // same Power Level as the Home screen (display stats, scaled by level)
       powerLevel: powerLevel(stats, level),
       title: r.profile.title ?? null,
+      photoUrl: urls.get(r.userId) ?? null,
       frame: r.profile.avatarLoadout?.frame ?? null,
       aura: r.profile.avatarLoadout?.aura ?? null,
     });
@@ -133,7 +143,8 @@ export async function hunterCards(prisma: PrismaClient, ids: string[]): Promise<
 
 type PostRow = Awaited<ReturnType<PrismaClient['post']['findMany']>>[number];
 
-export const MEDIA_BUCKET = 'community-media';
+export { MEDIA_BUCKET } from './imageReview';
+import { canReviewImages, MEDIA_BUCKET, reviewPostImages, reviewProfilePhoto } from './imageReview';
 export const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 /** Signed read URLs for photos live this long: long enough for a feed session, too short to share around. */
 const MEDIA_READ_SECONDS = 600;
@@ -190,6 +201,9 @@ export async function getCommunityMe(ctx: CommunityCtx): Promise<CommunityMeResp
   return {
     handle: v.pub?.handle ?? null, isPublic: v.pub?.isPublic ?? true, bio: v.pub?.bio ?? null,
     trustLevel: v.trustLevel, isGuest: v.isGuest, isMinor: v.isMinor, can: v.can, nextUnlock: v.nextUnlock, followers, following,
+    photo: v.pub?.photoKey
+      ? { status: (v.pub.photoStatus ?? 'pending') as 'pending' | 'visible' | 'rejected', url: v.pub.photoStatus === 'visible' ? await photoUrl(ctx.storage, v.pub.photoKey) : null }
+      : { status: 'none', url: null },
     isModerator: v.input.isModerator,
   };
 }
@@ -360,11 +374,14 @@ export async function createPost(ctx: CommunityCtx, input: CreatePostInput & { b
     workout = { workoutId: w.id, name: w.name, minutes: w.minutes, workingSets: w.workingSets, volumeKg: w.volumeKg, prs: w.prs };
   }
   const verdict = await moderate(input.body, { classifier: ctx.classifier, trustLevel: v.trustLevel, extraWords: ctx.extraWords });
-  // the post stays pending until the text AND every photo is cleared
-  const images = media.length ? moderateImages(v.trustLevel, verdict.allow) : { allow: true };
+  // the post stays pending until the text AND every photo is cleared; with vision moderation the photos
+  // are checked right after this request, otherwise the trust-level rule decides
+  const vision = media.length > 0 && canReviewImages(ctx);
+  const images = media.length ? (vision ? { allow: false } : moderateImages(v.trustLevel, verdict.allow)) : { allow: true };
+  const payload: Record<string, unknown> = { ...(workout ? { workout } : {}), ...(vision ? { imageReview: 'pending', textAllowed: verdict.allow } : {}) };
   const row = await prisma.post.create({
     data: {
-      id: input.id, authorId: userId, type: 'progress', body: input.body, payload: workout ? { workout } : undefined,
+      id: input.id, authorId: userId, type: 'progress', body: input.body, payload: Object.keys(payload).length ? (payload as Prisma.InputJsonValue) : undefined,
       visibility, status: verdict.allow && images.allow ? 'visible' : 'pending', commentsMode: input.commentsMode ?? 'all', authorRank: v.rank,
       ...(media.length
         ? { media: { create: media.map((m) => ({ id: m.id, storageKey: m.storageKey, width: m.width, height: m.height, status: images.allow ? 'visible' : 'pending' })) } }
@@ -372,7 +389,59 @@ export async function createPost(ctx: CommunityCtx, input: CreatePostInput & { b
     },
   });
   await audit(prisma, 'post', row.id, verdict);
+  if (vision) void reviewPostImages(ctx, row.id).catch((e) => console.error('image review failed', e));
   return (await toDtos(prisma, userId, [row], ctx.storage))[0]!;
+}
+
+/* ---------------- community profile photo ---------------- */
+
+const avatarPrefix = (userId: string) => `avatars/${userId}/`;
+const validAvatarKey = (userId: string, key: string) =>
+  key.startsWith(avatarPrefix(userId)) && /^[A-Za-z0-9_-]{1,80}\.jpg$/.test(key.slice(avatarPrefix(userId).length));
+
+/** Where to upload a new profile photo (needs a saved account and a handle). */
+export async function signProfilePhoto(ctx: CommunityCtx, id: string): Promise<SignProfilePhotoResponse> {
+  if (ctx.isGuest) throw new CommunityError(403, 'save your account to add a profile photo');
+  if (!ctx.storage) throw new CommunityError(503, 'photo uploads are not configured');
+  const pub = await ctx.prisma.publicProfile.findUnique({ where: { userId: ctx.userId } });
+  if (!pub) throw new CommunityError(400, 'pick a handle first');
+  const storageKey = `${avatarPrefix(ctx.userId)}${id}.jpg`;
+  return { uploadUrl: await ctx.storage.signUpload(MEDIA_BUCKET, storageKey), storageKey, maxBytes: MAX_PHOTO_BYTES };
+}
+
+/**
+ * Use an uploaded photo (or null to remove it). It shows in the community once it passes the photo check;
+ * without vision moderation, Trusted hunters (level 2+) show at once and newer ones keep the framed initial.
+ */
+export async function setProfilePhoto(ctx: CommunityCtx, storageKey: string | null): Promise<ProfilePhotoStatus> {
+  const { prisma, userId } = ctx;
+  if (ctx.isGuest) throw new CommunityError(403, 'save your account to add a profile photo');
+  const pub = await prisma.publicProfile.findUnique({ where: { userId } });
+  if (!pub) throw new CommunityError(400, 'pick a handle first');
+  if (storageKey && !validAvatarKey(userId, storageKey)) throw new CommunityError(400, 'invalid photo key');
+  const old = pub.photoKey && pub.photoKey !== storageKey ? pub.photoKey : null;
+  let status: 'pending' | 'visible' | null = storageKey ? 'pending' : null;
+  if (storageKey && !canReviewImages(ctx)) status = (await viewer(ctx)).trustLevel >= 2 ? 'visible' : 'pending';
+  await prisma.publicProfile.update({ where: { userId }, data: { photoKey: storageKey, photoStatus: status } });
+  if (old) await ctx.storage?.remove?.(MEDIA_BUCKET, old).catch(() => undefined);
+  if (storageKey && canReviewImages(ctx)) void reviewProfilePhoto(ctx, userId).catch((e) => console.error('photo review failed', e));
+  return { status: status ?? 'none', url: status === 'visible' && storageKey ? await photoUrl(ctx.storage, storageKey) : null };
+}
+
+/** Signed read URLs for profile photos, reused for 12 hours (they're valid 24). */
+const photoUrls = new Map<string, { url: string; until: number }>();
+export async function photoUrl(storage: Deps['storage'], key: string): Promise<string | null> {
+  if (!storage) return null;
+  const hit = photoUrls.get(key);
+  if (hit && hit.until > Date.now()) return hit.url;
+  try {
+    const url = await storage.signRead(MEDIA_BUCKET, key, 24 * 3600);
+    if (photoUrls.size > 5000) photoUrls.clear();
+    photoUrls.set(key, { url, until: Date.now() + 12 * 3600_000 });
+    return url;
+  } catch {
+    return null;
+  }
 }
 
 /** A signed, one-time upload target for one photo. Only hunters who may post photos get one. */

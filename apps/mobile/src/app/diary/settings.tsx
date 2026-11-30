@@ -2,7 +2,7 @@ import type { NutritionSettings } from '@lb/contracts';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
-import { healthStatusLabel } from '@/features/health';
+import { HealthSyncCard } from '@/features/health/HealthSyncCard';
 import { useNutritionActions, useNutritionSummary } from '@/features/nutrition';
 import { useTheme } from '@/theme';
 import { Button, Card, Page, PressableScale, ScreenHeader, SectionHeader, Text } from '@/ui';
@@ -108,10 +108,8 @@ export default function NutritionSettingsScreen() {
       <Text variant="caption" muted>Safety: targets never go below your BMR or a safe floor, and deficits are capped. No rewards are ever given for eating less.</Text>
 
       <SectionHeader title="Health sync" />
-      <Card>
-        <Text variant="callout" dim>{healthStatusLabel()}</Text>
-        <Button variant="ghost" size="md" icon="body-outline" label="Private progress" onPress={() => router.push('/progress')} />
-      </Card>
+      <HealthSyncCard />
+      <Button variant="ghost" size="md" icon="body-outline" label="Private progress" onPress={() => router.push('/progress')} />
     </Page>
   );
 }

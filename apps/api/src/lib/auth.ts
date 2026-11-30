@@ -68,6 +68,15 @@ export function supabaseStorage(supabaseUrl: string, serviceRoleKey: string) {
       const { signedURL } = (await res.json()) as { signedURL: string };
       return `${base}${signedURL}`;
     },
+    /** download a private object (for image moderation); 5 MB cap */
+    async read(bucket: string, path: string) {
+      const res = await fetch(`${base}/object/authenticated/${bucket}/${path}`, { headers: adminHeaders(serviceRoleKey) });
+      if (!res.ok) throw new Error(`read failed: ${res.status}`);
+      const type = (res.headers.get('content-type') ?? 'image/jpeg').split(';')[0]!.trim();
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (bytes.length > 5 * 1024 * 1024) throw new Error('image too large');
+      return { data: bytes.toString('base64'), mediaType: type };
+    },
     async remove(bucket: string, path: string) {
       const res = await fetch(`${base}/object/${bucket}/${path}`, { method: 'DELETE', headers });
       if (!res.ok && res.status !== 404) throw new Error(`remove failed: ${res.status}`);

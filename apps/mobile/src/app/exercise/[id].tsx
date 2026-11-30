@@ -15,7 +15,7 @@ const EQUIP: Record<string, string> = {
 export default function ExerciseDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const ex = exerciseById.get(id ?? '');
-  const { c, spacing, radius } = useTheme();
+  const { c, spacing } = useTheme();
   const profile = useTrainingProfile();
   const best = useTraining((s) => (ex ? s.bestE1rm[ex.id] : undefined));
   const last = useTraining((s) => (ex ? s.lastSet[ex.id] : undefined));

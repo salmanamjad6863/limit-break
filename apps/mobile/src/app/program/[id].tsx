@@ -45,7 +45,7 @@ export default function ProgramDetail() {
   if (!p) {
     return (
       <Page header={<ScreenHeader title="Program" />}>
-        <Text variant="callout" dim>This program isn't available.</Text>
+        <Text variant="callout" dim>This program isn’t available.</Text>
       </Page>
     );
   }
@@ -97,7 +97,7 @@ export default function ProgramDetail() {
 
       <Appear index={1}>
         <Card>
-          <Text variant="label" muted>Who it's for</Text>
+          <Text variant="label" muted>Who it’s for</Text>
           <Text variant="callout">{whoFor}</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {goals.map((g) => (

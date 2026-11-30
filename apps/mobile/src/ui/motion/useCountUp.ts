@@ -11,7 +11,7 @@ export function useCountUp(target: number, durationMs = 900, delayMs = 0): numbe
 
   useEffect(() => {
     if (reduce) {
-      setValue(target);
+      from.current = target;
       return;
     }
     let raf = 0;
@@ -34,5 +34,5 @@ export function useCountUp(target: number, durationMs = 900, delayMs = 0): numbe
     };
   }, [target, durationMs, delayMs, reduce]);
 
-  return value;
+  return reduce ? target : value;
 }

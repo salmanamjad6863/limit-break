@@ -2,7 +2,7 @@ import { assessmentNorms, exercises } from '@lb/content';
 import type { ProgressionResponse } from '@lb/contracts';
 import { computeTrueStats, gameDate, trialStatus, type Rank } from '@lb/engine';
 import { useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useSession } from '@/features/session';
 import { api, unwrap } from '@/lib/api';
 import { useTraining } from '@/features/training/store';
@@ -49,9 +49,11 @@ export function useProgression(): { data: ProgressionResponse | undefined; isLoa
     queryFn: async () => unwrap<ProgressionResponse>(await api.progression.$get()),
   });
 
+  // the 28-day window is read when the screen mounts (day granularity, so a fixed clock is fine)
+  const [clock] = useState(() => Date.now());
   const local = useMemo<ProgressionResponse | undefined>(() => {
     if (status !== 'demo' || !me?.state) return undefined;
-    const now = Date.now();
+    const now = clock;
     const recent = history.filter((h) => now - Date.parse(`${h.date}T12:00:00`) <= 28 * DAY);
     const program = recent.filter((h) => h.kind === 'program');
     const last = Math.max(0, ...history.map((h) => Date.parse(`${h.date}T12:00:00`)), ...attempts.map((a) => Date.parse(a.at)));
@@ -84,7 +86,7 @@ export function useProgression(): { data: ProgressionResponse | undefined; isLoa
       xpByDay: days,
       prs: [...prMap.values()].sort((a, b2) => b2.e1rmKg - a.e1rmKg).slice(0, 10),
     };
-  }, [status, me, profile, tests, attempts, calLevels, history, bestE1rm, xpByDate]);
+  }, [status, me, profile, tests, attempts, calLevels, history, bestE1rm, xpByDate, clock]);
 
   return status === 'demo' ? { data: local, isLoading: false } : { data: remote.data, isLoading: remote.isLoading };
 }

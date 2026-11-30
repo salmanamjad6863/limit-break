@@ -1,12 +1,11 @@
 import { sideQuests } from '@lb/content';
-import { activeSlots, isQuestComplete, type QuestDto, type Reward, type TodayQuestsResponse } from '@lb/contracts';
+import { activeSlots, isQuestComplete, type QuestDto, type Reward, type TodayQuestsResponse, type FitnessTests, type TrainingProfile } from '@lb/contracts';
 import {
   addDays, applyDailyCap, dailyQuestXp, defaultWeekdays, displayStreak, gameDate, generateDailyQuest,
   penaltyQuestOptions, resolveStreak, REST_RITUAL, sickAllowed, XP, type DayRecord, type HeroClass, type StreakState,
 } from '@lb/engine';
-import { applyLocalXp, useLocalHunter, useProgress } from '@/features/progression';
+import { applyLocalXp, useLocalHunter } from '@/features/progression';
 import { useTraining } from '@/features/training/store';
-import type { FitnessTests, TrainingProfile } from '@lb/contracts';
 import { newId } from '@/lib/id';
 import { useQuestLocal } from './localStore';
 

@@ -6,7 +6,7 @@ import { useSession } from '@/features/session';
 import { track } from '@/lib/analytics';
 import { api, unwrap } from '@/lib/api';
 import { cancelDailyQuestReminder, scheduleDailyQuestReminder, scheduleWorkoutReminders } from '@/lib/notifications';
-import { setWorkoutRemindersOn, workoutRemindersOn } from './reminders';
+import { setWorkoutRemindersOn } from './reminders';
 
 export { setWorkoutRemindersOn, workoutRemindersOn } from './reminders';
 

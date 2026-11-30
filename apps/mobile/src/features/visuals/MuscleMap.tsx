@@ -93,7 +93,7 @@ function box(s: Shape, k: number, color: string, key: string) {
 export function bestSide(primary: readonly string[]): 'front' | 'back' {
   let front = 0;
   let backN = 0;
-  for (const r of primary.flatMap(regionsFor)) for (const s of REGIONS[r] ?? []) (s.x >= 100 ? backN++ : front++);
+  for (const r of primary.flatMap(regionsFor)) for (const s of REGIONS[r] ?? []) { if (s.x >= 100) backN++; else front++; }
   return backN > front ? 'back' : 'front';
 }
 

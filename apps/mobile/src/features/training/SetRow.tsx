@@ -1,5 +1,4 @@
-import type { PlannedSet } from '@lb/engine';
-import { LOAD_STEP, type LoadType } from '@lb/engine';
+import { LOAD_STEP, type LoadType, type PlannedSet } from '@lb/engine';
 import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { haptics } from '@/lib/haptics';
@@ -73,10 +72,12 @@ export function SetRow({
   const [elapsed, setElapsed] = useState(0);
   const started = useRef(0);
 
-  // follow coach auto-adjustments until the user edits
-  useEffect(() => {
+  // follow the coach's auto-adjusted load whenever it changes (adjusted during render, not in an effect)
+  const [plannedLoad, setPlannedLoad] = useState(planned.loadKg);
+  if (planned.loadKg !== plannedLoad) {
+    setPlannedLoad(planned.loadKg);
     if (planned.loadKg != null) setLoad(planned.loadKg);
-  }, [planned.loadKg]);
+  }
 
   useEffect(() => {
     if (!running) return;

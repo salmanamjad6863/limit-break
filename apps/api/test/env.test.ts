@@ -24,3 +24,18 @@ describe('env', () => {
     expect(() => env()).toThrow();
   });
 });
+
+import { productionProblems } from '../src/lib/env';
+
+describe('production checks', () => {
+  const base = { NODE_ENV: 'production' as const, PORT: 8787, DATABASE_URL: 'postgres://x', SUPABASE_URL: 'https://x.supabase.co', PAYWALL_ENABLED: false };
+  it('stops a production start without the account-deletion key or the cron secret', () => {
+    expect(productionProblems(base).errors).toHaveLength(2);
+    const ok = productionProblems({ ...base, SUPABASE_SERVICE_ROLE_KEY: 'k', CRON_SECRET: 'x'.repeat(32) });
+    expect(ok.errors).toEqual([]);
+    expect(ok.warnings.length).toBeGreaterThan(0);
+  });
+  it('never blocks development', () => {
+    expect(productionProblems({ ...base, NODE_ENV: 'development' })).toEqual({ errors: [], warnings: [] });
+  });
+});

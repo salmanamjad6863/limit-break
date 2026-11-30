@@ -3,7 +3,7 @@
  * when RLS allows the authenticated user to see their guild's rows.
  */
 import { useLocalSearchParams } from 'expo-router';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useGuildMessages, useMyGuild, usePostGuildMessage } from '@/features/social/api';
 import { supabase } from '@/lib/supabase';
 import { ChatView } from '@/features/social/ChatView';
@@ -14,6 +14,11 @@ export default function GuildChat() {
   const mine = useMyGuild();
   const guild = mine.data?.guild;
   const query = useGuildMessages(id);
+  // the realtime handler below reads the latest query through this ref (subscribing once per guild)
+  const queryRef = useRef(query);
+  useEffect(() => {
+    queryRef.current = query;
+  });
   const post = usePostGuildMessage(id);
   // the query cache is the list: realtime inserts refetch it, and sends appear in it instantly
   const live = query.data?.messages ?? [];
@@ -27,7 +32,7 @@ export default function GuildChat() {
         if (!row?.id) return;
         if (row.status !== 'visible') return; // pending ones show via API refetch for the author
         // realtime payload has no author card: refetch for complete rows (skip ones we already have)
-        if (!(query.data?.messages ?? []).some((m) => m.id === row.id)) void query.refetch();
+        if (!(queryRef.current.data?.messages ?? []).some((m) => m.id === row.id)) void queryRef.current.refetch();
       })
       .subscribe();
     return () => {

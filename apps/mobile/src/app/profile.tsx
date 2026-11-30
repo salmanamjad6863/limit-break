@@ -9,7 +9,7 @@ import { useTheme } from '@/theme';
 import { Appear, Bar, Button, Card, CountUp, Icon, Page, Pill, PressableScale, ScreenHeader, SectionHeader, SettingsGear, Text } from '@/ui';
 import { AchievementBadge, RankBadge } from '@/ui/fx';
 import { badgeIcon, recentUnlocks, tierCounts, useAchievements } from '@/features/achievements';
-import { pickProfilePhoto, ProfilePicture, useMyLook, useProfilePhoto } from '@/features/avatar';
+import { pickProfilePhoto, ProfilePicture, useCommunityPhoto, useMyLook, useProfilePhoto } from '@/features/avatar';
 
 const STAT_INFO: Record<string, { name: string; raise: string }> = {
   STR: { name: 'Strength', raise: 'Log heavier lifts or reach harder calisthenics progressions.' },
@@ -29,6 +29,17 @@ export default function HunterProfile() {
   const look = useMyLook();
   const photo = useProfilePhoto((s) => s.photo);
   const setPhoto = useProfilePhoto((s) => s.set);
+  const communityPhoto = useCommunityPhoto();
+  const choose = async (from: 'library' | 'camera') => {
+    const uri = await pickProfilePhoto(from);
+    if (uri && communityPhoto.canShare) communityPhoto.upload.mutate(uri);
+  };
+  const photoNote = !communityPhoto.canShare ? null
+    : communityPhoto.upload.isPending ? 'Uploading photo…'
+    : communityPhoto.upload.isError ? 'Upload failed. Tap the photo to try again.'
+    : communityPhoto.status === 'pending' ? 'Checking your photo for Community…'
+    : communityPhoto.status === 'rejected' ? 'Photo not approved for Community. Try another.'
+    : communityPhoto.status === 'visible' ? 'Shown in Community' : null;
   if (!me?.state || !prog) return <Page header={<ScreenHeader title="Hunter profile" />}><Text dim>Loading…</Text></Page>;
 
   const hero = heroes.find((h) => h.id === me.heroId) ?? heroes[0]!;
@@ -45,10 +56,15 @@ export default function HunterProfile() {
         <Card tint={hero.accent}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[3] }}>
             <PressableScale haptic="tap" accessibilityRole="button" accessibilityLabel="Profile picture. Change photo or frame"
-              onPress={() => Alert.alert('Profile picture', 'Your photo stays on this phone. In Community, others see your initial in your frame.', [
-                { text: 'Choose photo', onPress: () => void pickProfilePhoto('library') },
-                { text: 'Take photo', onPress: () => void pickProfilePhoto('camera') },
-                ...(photo ? [{ text: 'Remove photo', style: 'destructive' as const, onPress: () => setPhoto(null) }] : []),
+              onPress={() => Alert.alert('Profile picture', communityPhoto.canShare
+                ? 'It shows in Community after a quick automatic check.'
+                : 'It stays on this phone. Pick a community handle to show it there too.', [
+                { text: 'Choose photo', onPress: () => void choose('library') },
+                { text: 'Take photo', onPress: () => void choose('camera') },
+                ...(photo ? [{ text: 'Remove photo', style: 'destructive' as const, onPress: () => {
+                  setPhoto(null);
+                  if (communityPhoto.canShare) communityPhoto.remove.mutate();
+                } }] : []),
                 { text: 'Change frame', onPress: () => router.push('/style?slot=frame') },
                 { text: 'Cancel', style: 'cancel' as const },
               ])}>
@@ -68,6 +84,7 @@ export default function HunterProfile() {
             </View>
             <RankBadge rank={rank} size={72} />
           </View>
+          {photoNote ? <Text variant="caption" color={communityPhoto.status === 'rejected' || communityPhoto.upload.isError ? c.warning : c.textMuted}>{photoNote}</Text> : null}
           <Bar ratio={lp.ratio} height={6} />
           <Text variant="caption" muted>{`${lp.intoLevel.toLocaleString()} / ${lp.needed.toLocaleString()} XP to level ${lp.level + 1}`}</Text>
           <View style={{ flexDirection: 'row', gap: spacing[2] }}>

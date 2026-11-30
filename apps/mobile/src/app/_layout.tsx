@@ -114,15 +114,11 @@ function Bootstrap() {
   // never sees a half-known state; a loading / retry layer covers it instead.
   const [lastGuards, setLastGuards] = useState(computed);
   const g = settled ? computed : lastGuards;
-  const { app, consent, awakening, signIn, signInModal } = computed;
-  useEffect(() => {
-    if (settled) setLastGuards({ app, consent, awakening, signIn, signInModal });
-  }, [settled, app, consent, awakening, signIn, signInModal]);
+  // remember the settled guards during render (React's "adjust state when a prop changes"), not in an effect
+  if (settled && (Object.keys(computed) as (keyof typeof computed)[]).some((k) => computed[k] !== lastGuards[k])) setLastGuards(computed);
   // Once the navigator has been shown it is never unmounted (that would reset navigation and screen state).
   const [shown, setShown] = useState(false);
-  useEffect(() => {
-    if (settled) setShown(true);
-  }, [settled]);
+  if (settled && !shown) setShown(true);
 
   useEffect(() => {
     if (!ready) return;
@@ -186,9 +182,7 @@ export default function RootLayout() {
   // The persisted cache belongs to one account: restore it only once the session (its owner) is known.
   // Mounted once and then kept, so the navigator below is never torn down.
   const [sessionKnown, setSessionKnown] = useState(false);
-  useEffect(() => {
-    if (status !== 'booting') setSessionKnown(true);
-  }, [status]);
+  if (status !== 'booting' && !sessionKnown) setSessionKnown(true);
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.dark.background }}>
       {sessionKnown ? (

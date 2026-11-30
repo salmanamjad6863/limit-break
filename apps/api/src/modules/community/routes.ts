@@ -1,5 +1,5 @@
 import { zValidator } from '@hono/zod-validator';
-import { BoardId, CreateCommentInput, CreatePostInput, Division, FeedTab, ModerationDecisionInput, ReactInput, ReportInput, SignPostMediaInput, UpdateCommunityProfileInput } from '@lb/contracts';
+import { BoardId, SetProfilePhotoInput, CreateCommentInput, CreatePostInput, Division, FeedTab, ModerationDecisionInput, ReactInput, ReportInput, SignPostMediaInput, UpdateCommunityProfileInput } from '@lb/contracts';
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
@@ -19,7 +19,7 @@ const guard = async <T>(fn: () => Promise<T>): Promise<T> => {
 };
 const ctx = (c: Context<AppEnv>): s.CommunityCtx => {
   const d = c.get('deps');
-  return { prisma: d.prisma, userId: c.get('userId'), isGuest: c.get('isGuest'), moderatorIds: d.moderatorIds, classifier: d.classifier, extraWords: d.communityWordlist, storage: d.storage };
+  return { prisma: d.prisma, userId: c.get('userId'), isGuest: c.get('isGuest'), moderatorIds: d.moderatorIds, classifier: d.classifier, extraWords: d.communityWordlist, storage: d.storage, imageClassifier: d.imageClassifier };
 };
 const uuid = z.object({ id: z.uuid() });
 
@@ -45,6 +45,8 @@ export const communityRoutes = new Hono<AppEnv>()
     return c.json(await guard(() => s.feed(ctx(c), q.tab, q.cursor)));
   })
   .post('/posts', zValidator('json', CreatePostInput), async (c) => c.json(await guard(() => s.createPost(ctx(c), c.req.valid('json')))))
+  .post('/profile-photo/sign', writes, zValidator('json', uuid), async (c) => c.json(await guard(() => s.signProfilePhoto(ctx(c), c.req.valid('json').id))))
+  .put('/profile-photo', writes, zValidator('json', SetProfilePhotoInput), async (c) => c.json(await guard(() => s.setProfilePhoto(ctx(c), c.req.valid('json').storageKey))))
   .post('/media/sign', zValidator('json', SignPostMediaInput), async (c) => c.json(await guard(() => s.signPostMedia(ctx(c), c.req.valid('json').id))))
   .get('/posts/:id', zValidator('param', uuid), async (c) => c.json(await guard(() => s.getPost(ctx(c), c.req.valid('param').id))))
   .delete('/posts/:id', zValidator('param', uuid), async (c) => c.json(await guard(() => s.deletePost(ctx(c), c.req.valid('param').id))))

@@ -3,10 +3,16 @@
  * - first launch: a guest (anonymous) account, so anyone can train right away
  * - "Save your progress": the guest adds an email + code → the SAME account becomes permanent (no data moves)
  * - "Sign in": a returning hunter on a new phone gets a code and signs in to their account
- * No passwords to leak, reuse or reset. Apple / Google can be added next to these later.
+ * - Apple / Google: sign in, or (from a guest) link to the SAME account, so "Save your progress" works with them too
+ * No passwords to leak, reuse or reset.
  *
  * Supabase setup this relies on: docs/launch/AUTH.md.
  */
+import * as AppleAuthentication from 'expo-apple-authentication';
+import * as Crypto from 'expo-crypto';
+import * as Linking from 'expo-linking';
+import * as WebBrowser from 'expo-web-browser';
+import { Platform } from 'react-native';
 import { z } from 'zod';
 import { storage } from '@/lib/storage';
 import { supabase } from '@/lib/supabase';
@@ -38,7 +44,7 @@ export const CodeSchema = z
 export const RESEND_SECONDS = 60;
 
 export class AuthError extends Error {
-  constructor(public kind: 'invalid' | 'rate' | 'expired' | 'exists' | 'noAccount' | 'network' | 'unknown', message: string) {
+  constructor(public kind: 'invalid' | 'rate' | 'expired' | 'exists' | 'noAccount' | 'network' | 'cancelled' | 'unknown', message: string) {
     super(message);
   }
 }
@@ -52,6 +58,7 @@ function toAuthError(e: unknown): AuthError {
   const err = e as { status?: number; code?: string; message?: string; name?: string };
   const code = err?.code ?? '';
   if (code === 'email_exists' || code === 'user_already_exists') return new AuthError('exists', 'This email already has an account. Sign in to it instead.');
+  if (code === 'identity_already_exists') return new AuthError('exists', 'That Apple or Google account is already a LIMITBREAK account. Sign in to it instead.');
   if (err?.status === 429 || code.includes('rate_limit')) return new AuthError('rate', 'Too many attempts. Wait a minute and try again.');
   if (code === 'otp_expired' || code === 'otp_disabled' || err?.status === 403) return new AuthError('expired', 'That code is wrong or has expired. Request a new one.');
   if (code === 'validation_failed' || code === 'email_address_invalid') return new AuthError('invalid', 'Enter a valid email address.');
@@ -150,4 +157,62 @@ export async function signOut(scope: 'local' | 'global' = 'local'): Promise<void
     storage.remove(SIGNED_OUT_FLAG);
     throw error ? toAuthError(error) : new AuthError('unknown', 'Sign-out failed. Try again.');
   }
+}
+
+/* ---------------- Apple / Google ---------------- */
+
+/** Apple's native sheet exists on iOS 13+ only. */
+export const appleAvailable = () => (Platform.OS === 'ios' ? AppleAuthentication.isAvailableAsync() : Promise.resolve(false));
+/** Google runs in the system browser (Supabase OAuth), so it works on iOS and Android without a native SDK. */
+export const googleAvailable = Platform.OS === 'ios' || Platform.OS === 'android';
+
+/**
+ * Sign in with Apple. `link` (a guest saving progress) attaches Apple to the current account instead,
+ * so nothing is migrated. The nonce proves the token was issued for this request.
+ */
+export async function signInWithApple(link: boolean): Promise<void> {
+  const raw = Crypto.randomUUID();
+  const hashed = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, raw);
+  let token: string | null = null;
+  try {
+    const cred = await AppleAuthentication.signInAsync({
+      requestedScopes: [AppleAuthentication.AppleAuthenticationScope.EMAIL, AppleAuthentication.AppleAuthenticationScope.FULL_NAME],
+      nonce: hashed,
+    });
+    token = cred.identityToken;
+  } catch (e) {
+    if ((e as { code?: string }).code === 'ERR_REQUEST_CANCELED') throw new AuthError('cancelled', 'Cancelled.');
+    throw toAuthError(e);
+  }
+  if (!token) throw new AuthError('unknown', 'Apple did not return a sign-in token. Try again.');
+  const args = { provider: 'apple' as const, token, nonce: raw };
+  const { error } = link ? await client().auth.linkIdentity(args) : await client().auth.signInWithIdToken(args);
+  if (error) throw toAuthError(error);
+  await afterProvider(link);
+}
+
+/** Sign in with Google (system browser → Supabase → back to the app with a one-time code). */
+export async function signInWithGoogle(link: boolean): Promise<void> {
+  const redirectTo = Linking.createURL('auth/callback');
+  const options = { redirectTo, skipBrowserRedirect: true };
+  const { data, error } = link
+    ? await client().auth.linkIdentity({ provider: 'google', options })
+    : await client().auth.signInWithOAuth({ provider: 'google', options });
+  if (error || !data?.url) throw toAuthError(error ?? new Error('no url'));
+  const res = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+  if (res.type !== 'success') throw new AuthError('cancelled', 'Cancelled.');
+  const url = new URL(res.url);
+  const failure = url.searchParams.get('error_description') ?? url.searchParams.get('error');
+  if (failure) throw toAuthError({ code: url.searchParams.get('error_code') ?? '', message: failure });
+  const code = url.searchParams.get('code');
+  if (!code) throw new AuthError('unknown', 'Google sign-in did not finish. Try again.');
+  const exchanged = await client().auth.exchangeCodeForSession(code);
+  if (exchanged.error) throw toAuthError(exchanged.error);
+  await afterProvider(link);
+}
+
+async function afterProvider(link: boolean) {
+  storage.remove(SIGNED_OUT_FLAG);
+  // a linked guest becomes a saved account: pull the fresh token (is_anonymous: false) right away
+  if (link) await client().auth.refreshSession();
 }

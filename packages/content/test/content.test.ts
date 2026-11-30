@@ -179,3 +179,29 @@ describe('frames and auras', () => {
     }
   });
 });
+
+import { normalizeFdcFood, normalizeFdcSearch } from '../src';
+
+describe('USDA FoodData Central mapping', () => {
+  const sr = {
+    fdcId: 171477, description: 'CHICKEN, BROILERS OR FRYERS, BREAST, MEAT ONLY, COOKED, ROASTED', dataType: 'SR Legacy',
+    foodNutrients: [
+      { nutrientNumber: '208', unitName: 'KCAL', value: 165 }, { nutrientNumber: '203', unitName: 'G', value: 31.02 },
+      { nutrientNumber: '205', unitName: 'G', value: 0 }, { nutrientNumber: '204', unitName: 'G', value: 3.57 }, { nutrientNumber: '291', unitName: 'G', value: 0 },
+    ],
+    foodMeasures: [{ disseminationText: 'cup, chopped or diced', gramWeight: 140 }, { disseminationText: 'Quantity not specified', gramWeight: 0 }],
+  };
+  it('maps generic foods as verified with household servings and tidy names', () => {
+    const f = normalizeFdcFood(sr)!;
+    expect(f).toMatchObject({ id: 'usda:171477', name: 'Chicken, broilers or fryers, breast, meat only, cooked, roasted', brand: null, verified: true, source: 'usda' });
+    expect(f.per100).toEqual({ kcal: 165, protein: 31.02, carbs: 0, fat: 3.57, fiber: 0 });
+    expect(f.servings).toEqual([{ label: '1 cup, chopped or diced', grams: 140 }]);
+  });
+  it('maps branded labels as unverified with their serving; rejects incomplete or impossible rows', () => {
+    const b = normalizeFdcFood({ ...sr, fdcId: 9, dataType: 'Branded', brandOwner: 'Acme', servingSize: 85, servingSizeUnit: 'g', householdServingFullText: '1 piece', foodMeasures: [] })!;
+    expect(b).toMatchObject({ brand: 'Acme', verified: false });
+    expect(b.servings[0]).toEqual({ label: '1 piece (85 g)', grams: 85 });
+    expect(normalizeFdcFood({ ...sr, foodNutrients: sr.foodNutrients.slice(0, 2) })).toBeNull();
+    expect(normalizeFdcSearch({ foods: [sr, { fdcId: 1 }] })).toHaveLength(1);
+  });
+});

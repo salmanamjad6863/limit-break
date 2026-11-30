@@ -111,4 +111,5 @@ export function renderTemplate(template: string, vars: Record<string, string | n
   return template.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? `{${k}}`));
 }
 export * from './off';
+export * from './fdc';
 export * from './trainer';

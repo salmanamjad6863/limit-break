@@ -10,6 +10,8 @@ export const supabase = isBackendConfigured
         autoRefreshToken: true,
         persistSession: true,
         detectSessionInUrl: false,
+        // Google sign-in returns a ?code= to the app (PKCE); email codes are unaffected
+        flowType: 'pkce',
       },
     })
   : null;

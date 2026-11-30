@@ -31,7 +31,7 @@ export default function HunterScreen() {
         <>
           <Card tint={heroColor(h)}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[3] }}>
-              <Avatar handle={h.handle} color={heroColor(h)} rank={h.rank} size={64} frame={h.frame} aura={h.aura} />
+              <Avatar handle={h.handle} color={heroColor(h)} rank={h.rank} size={64} frame={h.frame} aura={h.aura} photoUrl={h.photoUrl} />
               <View style={{ flex: 1, gap: 2 }}>
                 <Text variant="title">{`@${h.handle}`}</Text>
                 {h.title ? <Text variant="caption" color={c.accentGlow} style={{ letterSpacing: 0.5, fontFamily: 'Inter_600SemiBold' }}>{h.title.toUpperCase()}</Text> : null}

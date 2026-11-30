@@ -48,7 +48,7 @@ export function FollowAlongPlayer({
   const toggleVoice = useVoicePref((s) => s.toggle);
   const [index, setIndex] = useState(-1);
   const [paused, setPaused] = useState(false);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   const [reps, setReps] = useState(0);
   const [caption, setCaption] = useState('');
   const [burst, setBurst] = useState(false);
@@ -184,23 +184,29 @@ export function FollowAlongPlayer({
 
   // ---------- done ----------
   if (finished) {
+    // the totals live in refs the timers fill; the finished screen reads them once
+    // eslint-disable-next-line react-hooks/refs
+    const done = result(true);
     return (
-      <Page accent={accent} header={header} footer={<Button label={doneLabel} icon="checkmark" onPress={() => onDone(result(true))} />}>
+      <Page accent={accent} header={header} footer={<Button label={doneLabel} icon="checkmark" onPress={() => onDone(done)} />}>
         <View style={{ alignItems: 'center', gap: spacing[3], paddingVertical: spacing[8] }}>
           <View style={{ width: 180, height: 180, alignItems: 'center', justifyContent: 'center' }}>
             <AuraLayer state="awakening" />
             <Icon name="checkmark-circle" size={64} color={c.success} />
           </View>
           <Text variant="title">Complete</Text>
-          <Text variant="callout" dim>{`${mmss(result(true).workSeconds)} of real work`}</Text>
+          <Text variant="callout" dim>{`${mmss(done.workSeconds)} of real work`}</Text>
         </View>
       </Page>
     );
   }
 
   // ---------- running ----------
+  // The player re-renders on every clock tick (`now` state); reading the step timers here is the point.
+  /* eslint-disable react-hooks/refs, react-hooks/purity */
   const left = step.seconds ? Math.max(0, Math.ceil(((paused ? Date.now() + pausedLeft.current * 1000 : stepEnd.current) - (paused ? Date.now() : now)) / 1000)) : 0;
   const elapsed = Math.floor((now - stepStart.current) / 1000);
+  /* eslint-enable react-hooks/refs, react-hooks/purity */
   const color = step.kind === 'work' ? accent : c.mana;
   const upcoming = steps.slice(index + 1).find((s) => s.kind === 'work');
   const remaining = flowSeconds(steps.slice(index + 1)) + (step.seconds ? left : 0);

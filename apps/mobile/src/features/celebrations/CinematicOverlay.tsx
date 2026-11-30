@@ -50,11 +50,15 @@ export function CinematicOverlay() {
   const { width, height } = useWindowDimensions();
   const { c, spacing } = useTheme();
   const [burst, setBurst] = useState(0);
+  const [burstFor, setBurstFor] = useState<typeof current | null>(null);
+  // a new celebration fires one particle burst (counted during render, not in the effect)
+  if (current && current !== burstFor) {
+    setBurstFor(current);
+    setBurst((b) => b + 1);
+  }
 
   useEffect(() => {
-    if (!current) return;
-    haptics.levelUp();
-    setBurst((b) => b + 1);
+    if (current) haptics.levelUp();
   }, [current]);
 
   if (!current) return null;

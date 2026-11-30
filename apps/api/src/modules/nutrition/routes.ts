@@ -33,7 +33,7 @@ export const nutritionRoutes = new Hono<AppEnv>()
   .post('/copy', zValidator('json', CopyInput), async (c) => c.json(await guard(() => s.copyLogs(db(c), me(c), c.req.valid('json')))))
   .post('/day', zValidator('json', DayFlagsInput), async (c) => c.json(await guard(() => s.setDayFlags(db(c), me(c), c.req.valid('json')))))
   .get('/foods', zValidator('query', z.object({ q: z.string().max(80).default('') })), async (c) =>
-    c.json({ foods: await guard(() => s.searchFoods(db(c), me(c), c.req.valid('query').q)) }),
+    c.json({ foods: await guard(() => s.searchFoods(db(c), me(c), c.req.valid('query').q, c.get('deps').searchUsda)) }),
   )
   .get('/foods/barcode/:code', async (c) => c.json(await guard(() => s.lookupBarcode(db(c), c.req.param('code'), c.get('deps').lookupBarcode))))
   .post('/foods', zValidator('json', FoodDto), async (c) => c.json(await guard(() => s.createFood(db(c), me(c), c.req.valid('json')))))

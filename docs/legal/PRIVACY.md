@@ -15,7 +15,7 @@ _Last updated: [date]. Controller: [legal entity, address, contact email]._
 
 **Processors:** Supabase (database, auth, storage), [API host], Sentry (crash reports, optional), PostHog EU (analytics, opt-in), USDA FoodData Central and Open Food Facts (food lookups: only the search text or barcode is sent), Anthropic (automated safety check of community posts and comments before they're shown: only the text is sent, not your name or account details), Resend (sign-in code emails).
 
-**Retention:** until you delete your account. Trial videos: [DECIDE, e.g. deleted 90 days after review; needs a scheduled cleanup job before you promise it]. Backups: [depends on your Supabase plan's backup window; state the real number].
+**Retention:** until you delete your account. Trial videos: deleted 90 days after a moderator reviews them (a daily cleanup job enforces this). Backups: [depends on your Supabase plan's backup window; state the real number].
 
 **Your rights:** access and export (Profile → Export my data), correction, deletion (Profile → Delete account: immediate and permanent), withdrawing consent (analytics toggle), complaint to your data protection authority.
 

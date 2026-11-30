@@ -476,6 +476,10 @@ model PublicProfile {
   handle    String   @unique
   isPublic  Boolean  @default(true)
   bio       String?
+  /// community profile photo in `community-media` (avatars/{userId}/…); shown only when photoStatus = visible
+  photoKey    String?
+  /// pending | visible | rejected
+  photoStatus String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   profile   Profile  @relation(fields: [userId], references: [id], onDelete: Cascade)

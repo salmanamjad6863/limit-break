@@ -1,12 +1,13 @@
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import { Linking, TextInput, View } from 'react-native';
 import {
-  AuthError, RESEND_SECONDS, requestCode, requestSaveCode, startGuest, useSession, verifyCode, verifySaveCode,
+  appleAvailable, AuthError, googleAvailable, RESEND_SECONDS, requestCode, requestSaveCode, signInWithApple, signInWithGoogle, startGuest, useSession, verifyCode, verifySaveCode,
 } from '@/features/session';
 import { env } from '@/lib/env';
 import { useTheme } from '@/theme';
 import { Button, Page, PressableScale, ScreenHeader, Text } from '@/ui';
+import * as AppleAuthentication from 'expo-apple-authentication';
 
 /** Wrong codes allowed per emailed code before a fresh one is required (Supabase also rate-limits per IP). */
 const MAX_ATTEMPTS = 5;
@@ -49,6 +50,24 @@ export default function SignIn() {
   const [cooldown, setCooldown] = useState(0);
   const [attempts, setAttempts] = useState(0);
   const codeRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const [hasApple, setHasApple] = useState(false);
+  useEffect(() => {
+    void appleAvailable().then(setHasApple);
+  }, []);
+  const linking = isGuest && mode === 'save';
+  const provider = async (which: 'apple' | 'google') => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await (which === 'apple' ? signInWithApple(linking) : signInWithGoogle(linking));
+      if (linking) router.back();
+    } catch (e) {
+      if (!(e instanceof AuthError && e.kind === 'cancelled')) fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -201,6 +220,28 @@ export default function SignIn() {
       {step === 'email' ? (
         <View style={{ gap: spacing[3] }}>
           <Button label={copy.cta} onPress={send} loading={busy} disabled={busy || email.trim().length < 3} />
+          {hasApple || googleAvailable ? (
+            <>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[3] }}>
+                <View style={{ flex: 1, height: 1, backgroundColor: c.border }} />
+                <Text variant="caption" muted>or</Text>
+                <View style={{ flex: 1, height: 1, backgroundColor: c.border }} />
+              </View>
+              {hasApple ? (
+                <AppleAuthentication.AppleAuthenticationButton
+                  buttonType={linking ? AppleAuthentication.AppleAuthenticationButtonType.CONTINUE : AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
+                  buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.WHITE}
+                  cornerRadius={radius.md}
+                  style={{ height: 50 }}
+                  onPress={() => void provider('apple')}
+                />
+              ) : null}
+              {googleAvailable ? (
+                <Button variant="secondary" icon="logo-google" label={linking ? 'Save with Google' : 'Continue with Google'} onPress={() => void provider('google')} disabled={busy} />
+              ) : null}
+              {isGuest && !linking ? <Text variant="caption" muted>Signing in replaces this phone’s guest progress. To keep it, use “Save your progress”.</Text> : null}
+            </>
+          ) : null}
           {isGuest && mode === 'save' ? <Button variant="ghost" label="I already have an account" onPress={switchToSignIn} /> : null}
           {status === 'signedOut' ? <Button variant="ghost" label="Start as a new hunter (no account)" onPress={guest} disabled={busy} /> : null}
         </View>

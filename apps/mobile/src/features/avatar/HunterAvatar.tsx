@@ -29,7 +29,7 @@ import { AURA_OVERLAYS, DEFAULT_PORTRAIT, OUTFIT_PORTRAITS } from './assets';
 
 type Layer = Pick<CosmeticDto, 'id' | 'slot' | 'tint' | 'shape'>;
 
-const ORDER: Array<keyof AvatarLoadoutDto> = ['aura', 'body', 'outfit', 'hair', 'accessory', 'prop', 'frame'];
+const ORDER: (keyof AvatarLoadoutDto)[] = ['aura', 'body', 'outfit', 'hair', 'accessory', 'prop', 'frame'];
 
 export function HunterAvatar({
   size = 120,

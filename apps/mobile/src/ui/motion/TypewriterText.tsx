@@ -10,18 +10,21 @@ export function TypewriterText({
   ...rest
 }: Omit<React.ComponentProps<typeof Text>, 'children'> & { text: string; speedMs?: number; delayMs?: number }) {
   const reduce = useReducedMotion();
-  const [count, setCount] = useState(reduce ? text.length : 0);
+  const [typed, setTyped] = useState(0);
+  const [forText, setForText] = useState(text);
+  // a new text starts typing from the beginning (reset during render, not in the effect)
+  if (forText !== text) {
+    setForText(text);
+    setTyped(0);
+  }
+  const count = reduce ? text.length : typed;
 
   useEffect(() => {
-    if (reduce) {
-      setCount(text.length);
-      return;
-    }
-    setCount(0);
+    if (reduce) return;
     let interval: ReturnType<typeof setInterval> | undefined;
     const start = setTimeout(() => {
       interval = setInterval(() => {
-        setCount((c) => {
+        setTyped((c) => {
           if (c >= text.length) {
             clearInterval(interval);
             return c;

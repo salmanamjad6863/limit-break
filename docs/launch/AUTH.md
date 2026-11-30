@@ -49,6 +49,12 @@ Free features don't depend on the account type. Guests are flagged in the API (`
     and not exists (select 1 from "WorkoutSession" w where w."userId" = u.id);
   ```
 
+## Apple and Google sign-in
+Both work for new users and to **save a guest** (the guest's data stays: `linkIdentity`).
+- **Apple** (iOS, native sheet): Supabase → Authentication → Providers → Apple → enable, add the app's bundle id under *Client IDs*. Apple Developer → Identifiers → the app → enable *Sign in with Apple*. No secret is needed for the native id-token flow.
+- **Google** (iOS and Android, browser sheet with PKCE): Google Cloud → OAuth consent screen + a *Web* OAuth client → paste its client id and secret into Supabase → Providers → Google. In Supabase → URL Configuration add the redirect **`limitbreak://auth/callback`**. Enable *Manual linking* (Authentication → Sign In / Providers) so guests can link.
+- Test both on a device build; Expo Go can't show the Apple button and its scheme differs.
+
 ## Security model
 
 | Layer | Protection |

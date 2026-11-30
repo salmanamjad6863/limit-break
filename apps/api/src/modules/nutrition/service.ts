@@ -3,7 +3,7 @@
  * All maths lives in @lb/engine so the offline app computes identical numbers.
  */
 import { createHash } from 'node:crypto';
-import { curatedFoodById, curatedFoods, normalizeOffProduct, offProductUrl, OFF_USER_AGENT } from '@lb/content';
+import { curatedFoodById, curatedFoods, FDC_GENERIC, normalizeFdcSearch, normalizeOffProduct, offProductUrl, OFF_USER_AGENT } from '@lb/content';
 import type {
   CopyInput, DayFlagsInput, FoodDto, FoodLogDto, FoodLogInput, FoodLogPatch, Meal, NutritionDayResponse, NutritionPlanDto,
   NutritionSettings, NutritionSummaryResponse, Totals, WeighInInput,
@@ -39,12 +39,15 @@ function settingsOf(p: Profile, bodyFatPct: number | null): NutritionSettings {
   };
 }
 
-function foodOf(row: { id: string; name: string; brand: string | null; kcal100: number; p100: number; c100: number; f100: number; fiber100: number | null; servings: unknown; source: string; verified: boolean; barcode: string | null }): FoodDto {
+function foodOf(row: { id: string; name: string; brand: string | null; alc100?: number; kcal100: number; p100: number; c100: number; f100: number; fiber100: number | null; servings: unknown; source: string; verified: boolean; barcode: string | null }): FoodDto {
   const curated = curatedFoodById.get(row.id);
   if (curated) return { ...curated, brand: null, barcode: null };
   return {
     id: row.id, name: row.name, brand: row.brand,
-    per100: { kcal: row.kcal100, protein: row.p100, carbs: row.c100, fat: row.f100, ...(row.fiber100 != null ? { fiber: row.fiber100 } : {}) },
+    per100: {
+      kcal: row.kcal100, protein: row.p100, carbs: row.c100, fat: row.f100, ...(row.fiber100 != null ? { fiber: row.fiber100 } : {}),
+      ...(row.alc100 ? { alcohol: row.alc100 } : {}),
+    },
     servings: Array.isArray(row.servings) ? (row.servings as FoodDto['servings']) : [], source: row.source as FoodDto['source'],
     verified: row.verified, barcode: row.barcode,
   };
@@ -229,7 +232,42 @@ export async function copyLogs(prisma: PrismaClient, userId: string, input: Copy
   return { copied: rows.length };
 }
 
-export async function searchFoods(prisma: PrismaClient, userId: string, q: string): Promise<FoodDto[]> {
+/** USDA FoodData Central search: query + datasets → raw JSON (injected, so tests never hit the network). */
+export type UsdaSearch = (q: string, dataType: string) => Promise<unknown>;
+
+const usdaCache = new Map<string, { at: number; foods: FoodDto[] }>();
+const USDA_CACHE_MS = 10 * 60_000;
+/** Below this many local matches the search also asks USDA. */
+const USDA_WHEN_FEWER_THAN = 8;
+
+/**
+ * Foods the built-in catalog doesn't have: USDA generic reference foods first, branded labels only if
+ * those are thin. Results are cached for everyone (Food table) so they can be logged, and per query for
+ * 10 minutes to stay inside the free API quota. Any failure just means "no extra results".
+ */
+async function usdaFoods(prisma: PrismaClient, q: string, search: UsdaSearch): Promise<FoodDto[]> {
+  const key = q.trim().toLowerCase();
+  const hit = usdaCache.get(key);
+  if (hit && Date.now() - hit.at < USDA_CACHE_MS) return hit.foods;
+  let found = normalizeFdcSearch(await search(key, FDC_GENERIC).catch(() => null));
+  if (found.length < 5) found = [...found, ...normalizeFdcSearch(await search(key, 'Branded').catch(() => null))];
+  found = found.filter((f, i) => found.findIndex((x) => x.id === f.id) === i);
+  const foods: FoodDto[] = found.map((f) => ({ ...f, brand: f.brand ?? null, barcode: null }));
+  if (foods.length) {
+    await prisma.food.createMany({
+      data: foods.map((f) => ({
+        id: f.id, source: 'usda', sourceId: f.id.slice('usda:'.length), name: f.name, brand: f.brand, kcal100: f.per100.kcal, p100: f.per100.protein,
+        c100: f.per100.carbs, f100: f.per100.fat, alc100: f.per100.alcohol ?? 0, fiber100: f.per100.fiber ?? null, servings: f.servings, verified: f.verified,
+      })),
+      skipDuplicates: true,
+    }).catch(() => undefined);
+  }
+  if (usdaCache.size > 500) usdaCache.clear();
+  usdaCache.set(key, { at: Date.now(), foods });
+  return foods;
+}
+
+export async function searchFoods(prisma: PrismaClient, userId: string, q: string, usda?: UsdaSearch): Promise<FoodDto[]> {
   const since = shift(gameDate(new Date(), 'UTC'), -90);
   const [mine, recent] = await Promise.all([
     prisma.food.findMany({ where: { OR: [{ ownerId: userId }, { logs: { some: { userId } } }] }, take: 500 }),
@@ -250,7 +288,13 @@ export async function searchFoods(prisma: PrismaClient, userId: string, q: strin
     // no query: your most-used foods first (≤ 3 taps to re-log)
     return all.filter((f) => personal.has(f.id)).sort((a, b) => personal.get(b.id)!.count - personal.get(a.id)!.count).slice(0, 20);
   }
-  return rankFoods(q, all, personal, 30);
+  const ranked = rankFoods(q, all, personal, 30);
+  if (!usda || q.trim().length < 3 || ranked.length >= USDA_WHEN_FEWER_THAN) return ranked;
+  const have = new Set(ranked.map((f) => f.id));
+  const names = new Set(ranked.map((f) => f.name.toLowerCase()));
+  const extra = (await usdaFoods(prisma, q, usda)).filter((f) => !have.has(f.id) && !names.has(f.name.toLowerCase()));
+  // local results (your foods, the catalog) keep their places; USDA ones follow, ranked among themselves
+  return [...ranked, ...rankFoods(q, extra, personal, 30 - ranked.length)];
 }
 
 const defaultLookup = async (barcode: string) => {

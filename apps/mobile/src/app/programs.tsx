@@ -1,7 +1,6 @@
-import { workoutTypes } from '@lb/content';
+import { workoutTypes, starterProgramIds } from '@lb/content';
 import { router } from 'expo-router';
 import { View } from 'react-native';
-import { starterProgramIds } from '@lb/content';
 import { useState } from 'react';
 import { useFeature } from '@/features/paywall';
 import { rankedPrograms, useTraining, useTrainingProfile } from '@/features/training';

@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { setCardPhotoStorage } from './modules/community/service';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { secureHeaders } from 'hono/secure-headers';
@@ -17,11 +18,13 @@ import { progressionRoutes } from './modules/progression/routes';
 import { questRoutes } from './modules/quests/routes';
 import { challengeRoutes } from './modules/challenges/routes';
 import { achievementRoutes } from './modules/achievements/routes';
+import { jobRoutes } from './modules/jobs/routes';
 import { socialRoutes } from './modules/social/routes';
 import { trainingRoutes } from './modules/training/routes';
 import { workoutRoutes } from './modules/workouts/routes';
 
 export function createApp(deps: Deps) {
+  setCardPhotoStorage(deps.storage);
   const app = new Hono<AppEnv>()
     .use(requestId())
     .use(secureHeaders())
@@ -40,6 +43,15 @@ export function createApp(deps: Deps) {
       await next();
     })
     .get('/health', (c) => c.json({ ok: true, service: 'limitbreak-api' }))
+    /** readiness: the database answers (load balancers route traffic only once this is 200) */
+    .get('/health/ready', async (c) => {
+      try {
+        await c.get('deps').prisma.$queryRaw`SELECT 1`;
+        return c.json({ ok: true, db: 'up' });
+      } catch {
+        return c.json({ ok: false, db: 'down' }, 503);
+      }
+    })
     .route('/me', profileRoutes)
     .route('/features', featureRoutes)
     .route('/training', trainingRoutes)
@@ -48,6 +60,7 @@ export function createApp(deps: Deps) {
     .route('/quests', questRoutes)
     .route('/challenges', challengeRoutes)
     .route('/achievements', achievementRoutes)
+    .route('/internal/jobs', jobRoutes)
     .route('/nutrition', nutritionRoutes)
     .route('/community', communityRoutes)
     .route('/social', socialRoutes)

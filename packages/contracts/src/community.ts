@@ -32,6 +32,8 @@ export const HunterCardDto = z.object({
   powerLevel: z.number().int(),
   /** equipped achievement title */
   title: z.string().nullable().default(null),
+  /** moderated community profile photo (signed URL, expires), null = framed initial */
+  photoUrl: z.string().nullable().default(null),
   /** equipped frame / aura cosmetic ids */
   frame: z.string().nullable().default(null),
   aura: z.string().nullable().default(null),
@@ -175,6 +177,8 @@ export const CommunityMeResponse = z.object({
   /** guests and under-18s get a read-only community */
   isGuest: z.boolean(),
   isMinor: z.boolean(),
+  /** my community profile photo and its moderation state */
+  photo: z.object({ status: z.enum(['none', 'pending', 'visible', 'rejected']), url: z.string().nullable() }).default({ status: 'none', url: null }),
   can: z.object({
     react: z.boolean(),
     follow: z.boolean(),
@@ -191,6 +195,14 @@ export const CommunityMeResponse = z.object({
   isModerator: z.boolean().default(false),
 });
 export type CommunityMeResponse = z.infer<typeof CommunityMeResponse>;
+
+/** POST /community/profile-photo/sign → upload the JPEG there, then PUT /community/profile-photo with the key */
+export const SignProfilePhotoResponse = z.object({ uploadUrl: z.string(), storageKey: z.string(), maxBytes: z.number().int() });
+export type SignProfilePhotoResponse = z.infer<typeof SignProfilePhotoResponse>;
+export const SetProfilePhotoInput = z.object({ storageKey: z.string().max(200).nullable() });
+export type SetProfilePhotoInput = z.infer<typeof SetProfilePhotoInput>;
+export const ProfilePhotoStatus = z.object({ status: z.enum(['none', 'pending', 'visible', 'rejected']), url: z.string().nullable() });
+export type ProfilePhotoStatus = z.infer<typeof ProfilePhotoStatus>;
 
 export const UpdateCommunityProfileInput = z.object({
   handle: Handle.optional(),
