@@ -10,7 +10,7 @@
 
 ## 2. Backend
 - [ ] Supabase project (free tier is fine for soft launch). Enable asymmetric JWT signing keys.
-- [ ] Run migrations: `pnpm db:migrate` → `0001`…`0013` (0008 `trial-videos` bucket; 0009 restore; 0010 community; 0011 integrity; 0012 social; 0013 league settle + DM read markers + guild Realtime RLS; …; 0017 routines; 0018 challenges; 0019 achievements; 0020 profile photos). Also create private Storage buckets **`community-media`** (photo posts and profile photos), **`progress-photos`** and **`trial-videos`** if a migration didn't.
+- [ ] Run migrations: `pnpm db:migrate` (runs `prisma migrate deploy`; never `migrate dev` on Supabase) → `0001`…`0020` (0008 `trial-videos` bucket; 0009 restore; 0010 community; 0011 integrity; 0012 social; 0013 league settle + DM read markers + guild Realtime RLS; …; 0017 routines; 0018 challenges; 0019 achievements; 0020 profile photos). Also create private Storage buckets **`community-media`** (photo posts and profile photos), **`progress-photos`** and **`trial-videos`** if a migration didn't.
 - [ ] Deploy the API (`apps/api`) and set environment variables:
 
 | Variable | Needed for |
