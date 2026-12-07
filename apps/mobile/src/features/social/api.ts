@@ -3,7 +3,7 @@
  */
 import type {
   ConversationDto, CreateDuelInput, CreateGuildInput, CreateGuildMessageInput, DuelDto, FriendStreakDto,
-  GuildDto, GuildMessageDto, HunterLicenseDto, JoinGuildInput, LeagueDto, MessageDto, RaidDto, SendMessageInput,
+  GuildDto, GuildMessageDto, HunterLicenseDto, JoinGuildInput, LeagueDto, MessageDto, MessageReplyDto, RaidDto, SendMessageInput,
 } from '@lb/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '@/features/session';
@@ -40,7 +40,19 @@ export function useGiftShield() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (friendId: string) => unwrapCommunity(await api.social.friends[':id'].shield.$post({ param: { id: friendId } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: socialKeys.friends }),
+    // the shield shows as sent on tap; a failure takes it back
+    onMutate: async (friendId: string) => {
+      await qc.cancelQueries({ queryKey: socialKeys.friends });
+      const prev = qc.getQueryData<{ friends: FriendStreakDto[] }>(socialKeys.friends);
+      if (prev) {
+        qc.setQueryData<{ friends: FriendStreakDto[] }>(socialKeys.friends, {
+          ...prev, friends: prev.friends.map((f) => (f.friend.userId === friendId ? { ...f, giftedThisMonth: true } : f)),
+        });
+      }
+      return () => qc.setQueryData(socialKeys.friends, prev);
+    },
+    onError: (_e, _v, undo) => undo?.(),
+    onSettled: () => void qc.invalidateQueries({ queryKey: socialKeys.friends }),
   });
 }
 
@@ -92,7 +104,19 @@ export function useRespondDuel() {
       unwrapCommunity(await (i.accept
         ? api.social.duels[':id'].accept.$post({ param: { id: i.id } })
         : api.social.duels[':id'].decline.$post({ param: { id: i.id } }))),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: socialKeys.duels }),
+    // the duel moves to active / declined on tap; the server's dates and scores arrive with the refetch
+    onMutate: async (i: { id: string; accept: boolean }) => {
+      await qc.cancelQueries({ queryKey: socialKeys.duels });
+      const prev = qc.getQueryData<{ duels: DuelDto[] }>(socialKeys.duels);
+      if (prev) {
+        qc.setQueryData<{ duels: DuelDto[] }>(socialKeys.duels, {
+          ...prev, duels: prev.duels.map((d) => (d.id === i.id ? { ...d, status: i.accept ? 'active' : 'declined' } : d)),
+        });
+      }
+      return () => qc.setQueryData(socialKeys.duels, prev);
+    },
+    onError: (_e, _v, undo) => undo?.(),
+    onSettled: () => void qc.invalidateQueries({ queryKey: socialKeys.duels }),
   });
 }
 
@@ -155,15 +179,16 @@ export function usePostGuildMessage(guildId: string | undefined) {
   const qc = useQueryClient();
   const m = useMutation({
     retry: 2,
-    mutationFn: async (json: CreateGuildMessageInput) =>
+    // `reply` is only for the optimistic row; the API gets replyToId
+    mutationFn: async ({ reply: _reply, ...json }: CreateGuildMessageInput & { reply?: MessageReplyDto | null }) =>
       unwrapCommunity<GuildMessageDto>(await api.social.guilds[':id'].messages.$post({ param: { id: guildId! }, json })),
-    onMutate: async (json: CreateGuildMessageInput) => {
+    onMutate: async (json: CreateGuildMessageInput & { reply?: MessageReplyDto | null }) => {
       if (!guildId) return undefined;
       const key = socialKeys.guildMessages(guildId);
       await qc.cancelQueries({ queryKey: key });
       const prev = qc.getQueryData<{ messages: GuildMessageDto[] }>(key);
       const optimistic = {
-        id: `sending:${json.id}`, body: json.body, status: 'visible', mine: true, createdAt: new Date().toISOString(),
+        id: `sending:${json.id}`, body: json.body, status: 'visible', mine: true, createdAt: new Date().toISOString(), replyTo: json.reply ?? null,
         author: { userId: 'me', handle: 'you', heroId: null, heroClass: null, rank: 'E', level: 1, powerLevel: 0, title: null, photoUrl: null, frame: null, aura: null },
       } as GuildMessageDto;
       qc.setQueryData<{ messages: GuildMessageDto[] }>(key, { ...(prev ?? {}), messages: [optimistic, ...(prev?.messages ?? [])] });
@@ -172,7 +197,7 @@ export function usePostGuildMessage(guildId: string | undefined) {
     onError: (_e, _v, undo) => undo?.(),
     onSettled: () => guildId && void qc.invalidateQueries({ queryKey: socialKeys.guildMessages(guildId) }),
   });
-  return { ...m, send: (body: string) => m.mutate({ id: newId(), body }) };
+  return { ...m, send: (body: string, reply?: MessageReplyDto | null) => m.mutate({ id: newId(), body, replyToId: reply?.id ?? null, reply }) };
 }
 
 export function useLeague() {
@@ -207,13 +232,14 @@ export function useSendMessage(conversationId?: string) {
   const qc = useQueryClient();
   const m = useMutation({
     retry: 2,
-    mutationFn: async (input: SendMessageInput) => unwrapCommunity<MessageDto>(await api.social.messages.$post({ json: input })),
-    onMutate: async (input: SendMessageInput) => {
+    mutationFn: async ({ reply: _reply, ...input }: SendMessageInput & { reply?: MessageReplyDto | null }) =>
+      unwrapCommunity<MessageDto>(await api.social.messages.$post({ json: input })),
+    onMutate: async (input: SendMessageInput & { reply?: MessageReplyDto | null }) => {
       if (!conversationId) return undefined;
       const key = socialKeys.messages(conversationId);
       await qc.cancelQueries({ queryKey: key });
       const prev = qc.getQueryData<{ messages: MessageDto[] }>(key);
-      const optimistic: MessageDto = { id: `sending:${input.id}`, senderId: 'me', body: input.body, status: 'visible', mine: true, createdAt: new Date().toISOString() };
+      const optimistic: MessageDto = { id: `sending:${input.id}`, senderId: 'me', body: input.body, status: 'visible', mine: true, createdAt: new Date().toISOString(), replyTo: input.reply ?? null };
       qc.setQueryData<{ messages: MessageDto[] }>(key, { messages: [optimistic, ...(prev?.messages ?? [])] });
       return () => qc.setQueryData(key, prev);
     },
@@ -223,7 +249,7 @@ export function useSendMessage(conversationId?: string) {
       void qc.invalidateQueries({ queryKey: ['social', 'messages'] });
     },
   });
-  return { ...m, send: (peerId: string, body: string) => m.mutate({ id: newId(), peerId, body }) };
+  return { ...m, send: (peerId: string, body: string, reply?: MessageReplyDto | null) => m.mutate({ id: newId(), peerId, body, replyToId: reply?.id ?? null, reply }) };
 }
 
 export function useOpenConversation() {

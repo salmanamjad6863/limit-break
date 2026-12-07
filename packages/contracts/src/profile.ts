@@ -77,6 +77,8 @@ export const TrainingProfile = z.object({
   /** picked training weekdays (0 = Sunday); absent for older profiles → default for daysPerWeek */
   weekdays: z.array(z.number().int().min(0).max(6)).optional(),
   workoutTime: z.string().nullable().optional(),
+  /** onboarding health check answered "yes": workouts default to Light intensity */
+  caution: z.boolean().optional(),
 });
 export type TrainingProfile = z.infer<typeof TrainingProfile>;
 

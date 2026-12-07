@@ -22,6 +22,8 @@ const Env = z.object({
   COMMUNITY_WORDLIST: optional(z.string()),
   /** shared secret for scheduled jobs (POST /internal/jobs/*, header `x-cron-secret`) */
   CRON_SECRET: optional(z.string().min(24)),
+  /** DEV ONLY: give every hunter at least this trust level (0-3) so community features can be tested on new accounts */
+  COMMUNITY_TRUST_FLOOR: optional(z.coerce.number().int().min(0).max(3)),
 });
 export type Env = z.infer<typeof Env>;
 
@@ -33,6 +35,7 @@ export function productionProblems(e: Env): { errors: string[]; warnings: string
   const errors: string[] = [];
   const warnings: string[] = [];
   if (e.NODE_ENV !== 'production') return { errors, warnings };
+  if (e.COMMUNITY_TRUST_FLOOR) errors.push('COMMUNITY_TRUST_FLOOR is a development switch and must not be set in production');
   if (!e.SUPABASE_SERVICE_ROLE_KEY) errors.push('SUPABASE_SERVICE_ROLE_KEY is required (account deletion, signed media URLs)');
   if (!e.CRON_SECRET) errors.push('CRON_SECRET is required (league settle and cleanup jobs)');
   if (!e.ANTHROPIC_API_KEY) warnings.push('ANTHROPIC_API_KEY unset: community posts and photos wait for a moderator');

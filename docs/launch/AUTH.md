@@ -50,6 +50,8 @@ Free features don't depend on the account type. Guests are flagged in the API (`
   ```
 
 ## Apple and Google sign-in
+Hidden for now: the buttons appear only with `EXPO_PUBLIC_SOCIAL_SIGN_IN=true` (app env / EAS). Do the setup below first.
+
 Both work for new users and to **save a guest** (the guest's data stays: `linkIdentity`).
 - **Apple** (iOS, native sheet): Supabase → Authentication → Providers → Apple → enable, add the app's bundle id under *Client IDs*. Apple Developer → Identifiers → the app → enable *Sign in with Apple*. No secret is needed for the native id-token flow.
 - **Google** (iOS and Android, browser sheet with PKCE): Google Cloud → OAuth consent screen + a *Web* OAuth client → paste its client id and secret into Supabase → Providers → Google. In Supabase → URL Configuration add the redirect **`limitbreak://auth/callback`**. Enable *Manual linking* (Authentication → Sign In / Providers) so guests can link.

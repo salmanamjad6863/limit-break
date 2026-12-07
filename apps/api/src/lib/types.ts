@@ -24,6 +24,8 @@ export interface Deps {
   imageClassifier?: import('../modules/community/moderation').ImageClassifier;
   /** user ids allowed to review A/S trial videos */
   moderatorIds?: string[];
+  /** dev/test only: minimum community trust level for everyone (COMMUNITY_TRUST_FLOOR); never set in production */
+  trustFloor?: number;
   /** removes the Supabase auth user (admin API); absent in tests/dev without a service key */
   deleteAuthUser?: (userId: string) => Promise<void>;
   /** community pre-moderation classifier (Claude Haiku 5.5); absent = wordlist only, new accounts held for review */

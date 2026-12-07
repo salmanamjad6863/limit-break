@@ -172,6 +172,14 @@ async function optimistic(qc: QueryClient, change: (d: DayData) => DayData | nul
   return () => { for (const [key, d] of snaps) qc.setQueryData(key, d); };
 }
 
+/** Same as `optimistic`, for the cached summary (weigh-ins). */
+async function optimisticSummary(qc: QueryClient, change: (s: NutritionSummaryResponse) => NutritionSummaryResponse) {
+  await qc.cancelQueries({ queryKey: nutritionKeys.summary });
+  const prev = qc.getQueryData<NutritionSummaryResponse>(nutritionKeys.summary);
+  if (prev) qc.setQueryData(nutritionKeys.summary, change(prev));
+  return () => qc.setQueryData(nutritionKeys.summary, prev);
+}
+
 /** Every nutrition write. Demo mode mutates the on-device store; signed in, the server (then refetch). */
 export function useNutritionActions() {
   const status = useSession((s) => s.status);
@@ -274,14 +282,24 @@ export function useNutritionActions() {
       } else await unwrap(await api.nutrition['weigh-ins'].$post({ json: full }));
       track({ event: 'weigh_in_logged' });
     },
-    onSuccess: refresh,
+    // one per day, newest wins (same rule as the server); the trend is the server's, so keep the last one until the refetch
+    onMutate: (full: WeighInInput) => (demo ? undefined : optimisticSummary(qc, (s) => {
+      const rest = s.weighIns.filter((w) => w.date !== full.localDate);
+      const before = rest.filter((w) => w.date < full.localDate).at(-1);
+      const row = { id: full.id, date: full.localDate, kg: full.weightKg, trend: before?.trend ?? full.weightKg };
+      return { ...s, weighIns: [...rest, row].sort((a, b) => a.date.localeCompare(b.date)) };
+    })),
+    onError: (_e, _v, undo) => undo?.(),
+    onSettled: refresh,
   });
   const deleteWeighIn = useMutation({
     mutationFn: async (id: string) => {
       if (demo) local().set({ weighIns: local().weighIns.filter((w) => w.id !== id) });
       else await unwrap(await api.nutrition['weigh-ins'][':id'].$delete({ param: { id } }));
     },
-    onSuccess: refresh,
+    onMutate: (id: string) => (demo ? undefined : optimisticSummary(qc, (s) => ({ ...s, weighIns: s.weighIns.filter((w) => w.id !== id) }))),
+    onError: (_e, _v, undo) => undo?.(),
+    onSettled: refresh,
   });
   const updateSettings = useMutation({
     mutationFn: async (s: NutritionSettings) => {

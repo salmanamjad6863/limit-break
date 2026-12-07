@@ -31,7 +31,9 @@ const emptyLoadout = (): AvatarLoadoutDto => ({
 
 function rankAtLeast(have: string, need: string | null) {
   if (!need) return true;
-  return RANKS.indexOf(have as (typeof RANKS)[number]) >= RANKS.indexOf(need as (typeof RANKS)[number]);
+  // SOVEREIGN (above S) counts as S for every gate
+  const h = have === 'SOVEREIGN' ? 'S' : have;
+  return RANKS.indexOf(h as (typeof RANKS)[number]) >= RANKS.indexOf(need as (typeof RANKS)[number]);
 }
 
 /** achievement id → highest tier earned */
@@ -50,9 +52,14 @@ const unlockText = (c: (typeof cosmetics)[number]) => {
 };
 
 async function ensureStarter(prisma: PrismaClient, userId: string) {
-  // Auto-grant free items with no rank/class gate, and every item whose achievement tier is earned.
-  const earned = await earnedTiers(prisma, userId);
-  const free = cosmetics.filter((c) => (c.free && !c.rankLock && !c.classLock) || earnedFor(c, earned));
+  // Auto-grant free items with no rank/class gate, every item whose achievement tier is earned,
+  // and every rank reward up to the hunter's rank.
+  const [earned, hunter] = await Promise.all([
+    earnedTiers(prisma, userId),
+    prisma.hunterState.findUnique({ where: { userId }, select: { rank: true } }),
+  ]);
+  const rank = hunter?.rank ?? 'E';
+  const free = cosmetics.filter((c) => (c.free && !c.rankLock && !c.classLock) || earnedFor(c, earned) || (!!c.rankReward && rankAtLeast(rank, c.rankReward)));
   const owned = await prisma.cosmeticOwned.findMany({ where: { userId }, select: { cosmeticId: true } });
   const have = new Set(owned.map((o) => o.cosmeticId));
   const missing = free.filter((c) => !have.has(c.id));
@@ -106,6 +113,7 @@ export async function getAvatarMe(prisma: PrismaClient, userId: string): Promise
   const catalog: CosmeticDto[] = cosmetics.map((c) => {
     let lockedReason: string | null = null;
     if (c.unlock && !have.has(c.id)) lockedReason = unlockText(c);
+    else if (c.rankReward && !have.has(c.id)) lockedReason = `Reach ${c.rankReward}-Rank`;
     else if (!rankAtLeast(rank, c.rankLock)) lockedReason = `Requires ${c.rankLock}-Rank`;
     else if (c.classLock && c.classLock !== heroClass) lockedReason = `Requires ${c.classLock} class`;
     return {
@@ -150,6 +158,7 @@ export async function buyCosmetic(prisma: PrismaClient, userId: string, input: B
   const owned = await prisma.cosmeticOwned.findUnique({ where: { userId_cosmeticId: { userId, cosmeticId: item.id } } });
   if (owned) return getAvatarMe(prisma, userId);
   if (item.unlock) throw new AvatarError(403, unlockText(item) ?? 'earned from an achievement');
+  if (item.rankReward) throw new AvatarError(403, `Reach ${item.rankReward}-Rank`);
 
   const state = await prisma.hunterState.findUnique({ where: { userId } });
   const profile = await prisma.profile.findUnique({ where: { id: userId }, select: { heroClass: true, timezone: true } });

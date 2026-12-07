@@ -5,6 +5,7 @@ import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import Animated, { FadeInRight, FadeOutLeft } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { STEPS, toInput, useOnboarding } from '@/features/onboarding';
+import { firstGate } from '@/features/onboarding/firstGate';
 import { Reveal } from '@/features/onboarding/Reveal';
 import { useTheme } from '@/theme';
 import { Bar, Button, Icon, PressableScale, Text } from '@/ui';
@@ -17,7 +18,6 @@ export default function AwakeningScreen() {
   const step = useOnboarding((s) => s.step);
   const draft = useOnboarding((s) => s.draft);
   const go = useOnboarding((s) => s.go);
-  const setAssessment = useOnboarding((s) => s.setAssessment);
   const reset = useOnboarding((s) => s.reset);
 
   const isReveal = step >= STEPS.length;
@@ -32,9 +32,16 @@ export default function AwakeningScreen() {
     return parsed.success ? parsed.data : null;
   }, [isReveal, draft]);
 
+  // the first step whose answer is missing (for the "Some answers are missing" fallback)
+  const firstMissing = STEPS.findIndex((x) => !x.valid(draft));
+
   const finish = () => {
     reset();
-    router.replace('/');
+    firstGate.markNew();
+    // Start the app on a clean stack: nothing from before onboarding (e.g. a sign-in screen) stays behind Home.
+    if (router.canDismiss()) router.dismissAll();
+    // Straight into the first quest. Guests save their account after that first win, not before it.
+    router.replace('/first-gate');
   };
 
   return (
@@ -64,8 +71,8 @@ export default function AwakeningScreen() {
                   <Reveal input={revealInput} onDone={finish} />
                 ) : (
                   <View style={{ gap: spacing[3] }}>
-                    <Text color={c.danger}>Some answers are missing. Go back and complete each step.</Text>
-                    <Button label="Back" variant="ghost" onPress={back} />
+                    <Text color={c.danger}>One answer is missing or out of range.</Text>
+                    <Button label={`Fix ${STEPS[Math.max(0, firstMissing)]?.kicker.toLowerCase() ?? 'it'}`} onPress={() => go(Math.max(0, firstMissing))} />
                   </View>
                 )
               ) : (
@@ -81,19 +88,9 @@ export default function AwakeningScreen() {
               )}
             </Animated.View>
           </ScrollView>
-          {!def.fullBleed && !isReveal && def.id !== 'notifications' ? (
+          {!def.fullBleed && !isReveal ? (
             <View style={{ padding: spacing[4], gap: spacing[2], maxWidth: 560, width: '100%', alignSelf: 'center' }}>
               <Button label="Continue" onPress={next} disabled={!canContinue} />
-              {def.skippable ? (
-                <Button
-                  variant="ghost"
-                  label="Skip for now"
-                  onPress={() => {
-                    setAssessment(null);
-                    next();
-                  }}
-                />
-              ) : null}
             </View>
           ) : null}
         </KeyboardAvoidingView>

@@ -62,6 +62,12 @@ function toAuthError(e: unknown): AuthError {
   if (err?.status === 429 || code.includes('rate_limit')) return new AuthError('rate', 'Too many attempts. Wait a minute and try again.');
   if (code === 'otp_expired' || code === 'otp_disabled' || err?.status === 403) return new AuthError('expired', 'That code is wrong or has expired. Request a new one.');
   if (code === 'validation_failed' || code === 'email_address_invalid') return new AuthError('invalid', 'Enter a valid email address.');
+  // The server answered but couldn't send the email (mail provider down or misconfigured): not the user's connection.
+  // auth-js reports any 5xx as AuthRetryableFetchError; status 0 is a real network failure, anything else the server.
+  if (/sending .*email|confirmation email/i.test(err?.message ?? '')) {
+    return new AuthError('unknown', 'We couldn’t send the email right now. Please try again in a few minutes.');
+  }
+  if ((err?.status ?? 0) >= 500) return new AuthError('unknown', 'Sign-in is having trouble right now. Please try again in a few minutes.');
   if (err?.name === 'AuthRetryableFetchError' || /network|fetch/i.test(err?.message ?? '')) return new AuthError('network', 'No connection. Check your internet and try again.');
   return new AuthError('unknown', 'Something went wrong. Try again.');
 }
@@ -87,7 +93,7 @@ export async function requestCode(rawEmail: string): Promise<string> {
     // GoTrue answers 422 `otp_disabled` ("Signups not allowed for otp") when create_user is false and no user exists.
     const code = (error as { code?: string }).code ?? '';
     if (!shouldCreateUser && (code === 'otp_disabled' || code === 'user_not_found' || code === 'signup_disabled')) {
-      throw new AuthError('noAccount', 'No account uses this email. To keep your guest progress, use "Save your progress" instead.');
+      throw new AuthError('noAccount', 'No account uses this email. Check it, or create a new account.');
     }
     throw toAuthError(error);
   }
@@ -162,9 +168,14 @@ export async function signOut(scope: 'local' | 'global' = 'local'): Promise<void
 /* ---------------- Apple / Google ---------------- */
 
 /** Apple's native sheet exists on iOS 13+ only. */
-export const appleAvailable = () => (Platform.OS === 'ios' ? AppleAuthentication.isAvailableAsync() : Promise.resolve(false));
+/**
+ * Apple / Google sign-in stay hidden until the providers are set up in Supabase (docs/launch/AUTH.md).
+ * Turn them on with EXPO_PUBLIC_SOCIAL_SIGN_IN=true. Email codes and guest mode always work.
+ */
+const SOCIAL_SIGN_IN = process.env.EXPO_PUBLIC_SOCIAL_SIGN_IN === 'true';
+export const appleAvailable = () => (SOCIAL_SIGN_IN && Platform.OS === 'ios' ? AppleAuthentication.isAvailableAsync() : Promise.resolve(false));
 /** Google runs in the system browser (Supabase OAuth), so it works on iOS and Android without a native SDK. */
-export const googleAvailable = Platform.OS === 'ios' || Platform.OS === 'android';
+export const googleAvailable = SOCIAL_SIGN_IN && (Platform.OS === 'ios' || Platform.OS === 'android');
 
 /**
  * Sign in with Apple. `link` (a guest saving progress) attaches Apple to the current account instead,

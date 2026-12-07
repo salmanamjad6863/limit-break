@@ -4,7 +4,7 @@
  */
 import type { EditWorkoutResponse, LoggedSetInput, ManualWorkoutInput, WorkoutDetailDto, WorkoutListResponse, WorkoutSummaryDto } from '@lb/contracts';
 import { computeWorkoutRewards, gameDate, levelFromXp, rpeZone, type FinishedSet } from '@lb/engine';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { applyLocalXp, progressionKeys, useLocalHunter } from '@/features/progression';
 import { useSession } from '@/features/session';
@@ -110,6 +110,41 @@ function applyLocalDelta(delta: number) {
   useLocalHunter.getState().setMe({ ...me, state: applyLocalXp(me.state, me.state.xp + delta).state });
 }
 
+/**
+ * Signed-in optimistic write for one workout: patches (or, with `p` null, removes) it in the on-device
+ * history and the cached list/detail right away, and returns an undo that restores all three.
+ */
+async function optimisticWorkout(qc: QueryClient, id: string, p: Partial<CompletedWorkout> | null) {
+  await qc.cancelQueries({ queryKey: historyKeys.all });
+  const t = useTraining.getState();
+  const store = { history: t.history, completedSessions: t.completedSessions, xpByDate: t.xpByDate };
+  const list = qc.getQueryData<WorkoutSummaryDto[]>(historyKeys.list);
+  const detail = qc.getQueryData<WorkoutDetailDto>(historyKeys.detail(id));
+  if (p === null) {
+    t.removeWorkout(id);
+    if (list) qc.setQueryData<WorkoutSummaryDto[]>(historyKeys.list, list.filter((w) => w.id !== id));
+  } else {
+    t.updateWorkout(id, p);
+    const row = { notes: p.notes ?? null, workingSets: p.workingSets ?? 0, volumeKg: p.volumeKg ?? 0 };
+    if (list) qc.setQueryData<WorkoutSummaryDto[]>(historyKeys.list, list.map((w) => (w.id === id ? { ...w, ...row } : w)));
+    if (detail) {
+      qc.setQueryData<WorkoutDetailDto>(historyKeys.detail(id), {
+        ...detail, ...row, sessionRpe: p.sessionRpe ?? null,
+        sets: (p.sets ?? []).map((s, i) => ({
+          ...detail.sets.find((x) => x.id === s.id),
+          id: s.id, exerciseId: s.exerciseId, order: i, reps: s.reps, weightKg: s.loadKg, rir: s.rir, rpe: null, durationS: s.durationS,
+          distanceM: null, isWarmup: s.isWarmup, setType: s.setType ?? 'normal', completedAt: detail.sets.find((x) => x.id === s.id)?.completedAt ?? '',
+        })),
+      });
+    }
+  }
+  return () => {
+    useTraining.setState(store);
+    qc.setQueryData(historyKeys.list, list);
+    qc.setQueryData(historyKeys.detail(id), detail);
+  };
+}
+
 export function useHistoryActions() {
   const status = useSession((s) => s.status);
   const profile = useTrainingProfile();
@@ -158,7 +193,18 @@ export function useHistoryActions() {
       track({ event: 'workout_edited' });
       return response;
     },
-    onSuccess: refresh,
+    // signed in: the sets, notes and totals change on tap (XP follows from the server); a failure puts them back
+    onMutate: async ({ id, sets, notes, sessionRpe }) => {
+      if (!signedIn) return undefined;
+      const working = sets.filter((s) => !s.isWarmup);
+      return optimisticWorkout(qc, id, {
+        notes, sessionRpe, workingSets: working.length,
+        volumeKg: Math.round(working.reduce((v, s) => v + (s.weightKg ?? 0) * (s.reps ?? 0), 0)),
+        sets: sets.map((s): CompletedSet => ({ id: s.id, exerciseId: s.exerciseId, reps: s.reps, loadKg: s.weightKg, rir: s.rir, durationS: s.durationS, isWarmup: s.isWarmup, setType: s.setType })),
+      });
+    },
+    onError: (_e, _v, undo) => undo?.(),
+    onSettled: refresh,
   });
 
   const remove = useMutation({
@@ -167,10 +213,13 @@ export function useHistoryActions() {
       const h = t.history.find((x) => x.id === id);
       if (signedIn) await unwrap(await api.workouts[':id'].$delete({ param: { id } }));
       else if (h) applyLocalDelta(-h.xp);
-      t.removeWorkout(id);
+      t.removeWorkout(id); // signed in: already gone (onMutate); a no-op then
       track({ event: 'workout_deleted' });
     },
-    onSuccess: refresh,
+    // signed in: the row disappears on tap; a failure brings it back
+    onMutate: async (id: string) => (signedIn ? optimisticWorkout(qc, id, null) : undefined),
+    onError: (_e, _v, undo) => undo?.(),
+    onSettled: refresh,
   });
 
   const logManual = useMutation({

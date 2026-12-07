@@ -910,5 +910,149 @@
       "#FEF3C7",
       "#F59E0B"
     ]
+  },
+  {
+    "id": "frame-rank-d",
+    "slot": "frame",
+    "name": "D-Rank Emerald Seal",
+    "rarity": "rare",
+    "price": 0,
+    "free": false,
+    "tint": "#3DDC97",
+    "shape": "frame",
+    "rankLock": null,
+    "classLock": null,
+    "rankReward": "D",
+    "style": "rivets",
+    "colors": [
+      "#3DDC97",
+      "#B7F5D8"
+    ]
+  },
+  {
+    "id": "aura-rank-d",
+    "slot": "aura",
+    "name": "Verdant Pulse",
+    "rarity": "rare",
+    "price": 0,
+    "free": false,
+    "tint": "#3DDC97",
+    "shape": "aura",
+    "rankLock": null,
+    "classLock": null,
+    "rankReward": "D",
+    "style": "pulse",
+    "colors": [
+      "#86EFAC",
+      "#16A34A"
+    ]
+  },
+  {
+    "id": "aura-rank-c",
+    "slot": "aura",
+    "name": "Gatebreaker Current",
+    "rarity": "rare",
+    "price": 0,
+    "free": false,
+    "tint": "#38C6F4",
+    "shape": "aura",
+    "rankLock": null,
+    "classLock": null,
+    "rankReward": "C",
+    "style": "orbit",
+    "colors": [
+      "#7DD3FC",
+      "#0369A1"
+    ]
+  },
+  {
+    "id": "frame-rank-b",
+    "slot": "frame",
+    "name": "B-Rank Crystal Sigil",
+    "rarity": "epic",
+    "price": 0,
+    "free": false,
+    "tint": "#7C5CFF",
+    "shape": "frame",
+    "rankLock": null,
+    "classLock": null,
+    "rankReward": "B",
+    "style": "crystal",
+    "colors": [
+      "#7C5CFF",
+      "#DDD6FE"
+    ]
+  },
+  {
+    "id": "aura-rank-b",
+    "slot": "aura",
+    "name": "Vanguard Shards",
+    "rarity": "epic",
+    "price": 0,
+    "free": false,
+    "tint": "#7C5CFF",
+    "shape": "aura",
+    "rankLock": null,
+    "classLock": null,
+    "rankReward": "B",
+    "style": "orbit",
+    "colors": [
+      "#C4B5FD",
+      "#5B21B6"
+    ]
+  },
+  {
+    "id": "aura-rank-a",
+    "slot": "aura",
+    "name": "Crimson Ascent",
+    "rarity": "legendary",
+    "price": 0,
+    "free": false,
+    "tint": "#FF4D6D",
+    "shape": "aura",
+    "rankLock": null,
+    "classLock": null,
+    "rankReward": "A",
+    "style": "flare",
+    "colors": [
+      "#FDA4AF",
+      "#BE123C"
+    ]
+  },
+  {
+    "id": "frame-rank-s",
+    "slot": "frame",
+    "name": "Sovereign Halo",
+    "rarity": "legendary",
+    "price": 0,
+    "free": false,
+    "tint": "#F5C451",
+    "shape": "frame",
+    "rankLock": null,
+    "classLock": null,
+    "rankReward": "S",
+    "style": "halo",
+    "colors": [
+      "#F5C451",
+      "#FFF7D6"
+    ]
+  },
+  {
+    "id": "aura-rank-s",
+    "slot": "aura",
+    "name": "Golden Storm",
+    "rarity": "legendary",
+    "price": 0,
+    "free": false,
+    "tint": "#F5C451",
+    "shape": "aura",
+    "rankLock": null,
+    "classLock": null,
+    "rankReward": "S",
+    "style": "storm",
+    "colors": [
+      "#FDE68A",
+      "#B45309"
+    ]
   }
 ]

@@ -118,7 +118,26 @@ export function useQuestActions() {
   const chooseSides = useMutation({
     mutationFn: async (ids: string[]) =>
       status === 'signedIn' ? unwrap<QuestDto[]>(await api.quests.sides.$post({ json: { ids } })) : localChooseSides(ids),
-    onSuccess: () => after([]),
+    // the picked cards appear on tap (placeholder rows); the server's rows replace them as soon as they land
+    onMutate: async (ids: string[]) => {
+      if (status !== 'signedIn') return undefined;
+      await qc.cancelQueries({ queryKey: questKeys.today });
+      const prev = qc.getQueryData<TodayQuestsResponse>(questKeys.today);
+      if (prev) {
+        const sides = ids.slice(0, 3).map((id): QuestDto => prev.sides.find((x) => x.templateId === id) ?? {
+          id: `pending:${id}`, templateId: id, kind: 'SIDE', slots: [], options: [], progress: {}, status: 'ACTIVE', completedAt: null,
+        });
+        qc.setQueryData<TodayQuestsResponse>(questKeys.today, { ...prev, sides });
+      }
+      return () => qc.setQueryData(questKeys.today, prev);
+    },
+    onError: (_e, _v, undo) => undo?.(),
+    onSuccess: (sides) => {
+      if (status !== 'signedIn') return;
+      const cur = qc.getQueryData<TodayQuestsResponse>(questKeys.today);
+      if (cur && sides.length) qc.setQueryData<TodayQuestsResponse>(questKeys.today, { ...cur, sides });
+    },
+    onSettled: () => after([]),
   });
   const setSick = useMutation({
     mutationFn: async (on: boolean) => {
@@ -142,10 +161,21 @@ export function useQuestActions() {
       s.set({ bossClaims: [...s.bossClaims, boss.weekStart] });
       return [{ type: 'title', titleId: 'Shadow Slayer' }, ...grantLocalXp(150, 'boss', profile.timezone)];
     },
+    // the card flips to "claimed" on tap; the rewards themselves come from the server (celebrated on success)
+    onMutate: async () => {
+      if (status !== 'signedIn') return undefined;
+      await qc.cancelQueries({ queryKey: questKeys.boss });
+      const prev = qc.getQueryData<BossResponse>(questKeys.boss);
+      if (prev) qc.setQueryData<BossResponse>(questKeys.boss, { ...prev, claimed: true });
+      return () => qc.setQueryData(questKeys.boss, prev);
+    },
+    onError: (_e, _v, undo) => undo?.(),
     onSuccess: (rewards) => {
       after(rewards);
-      qc.invalidateQueries({ queryKey: questKeys.boss });
       refreshAchievements();
+    },
+    onSettled: () => {
+      if (status === 'signedIn') qc.invalidateQueries({ queryKey: questKeys.boss });
     },
   });
   return { progress, chooseSides, setSick, claimBoss };

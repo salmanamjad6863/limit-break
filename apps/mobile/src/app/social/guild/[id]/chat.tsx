@@ -46,8 +46,8 @@ export default function GuildChat() {
     <ChatView
       header={<ScreenHeader title={title} />}
       note="Pre-moderated. Trust level 1+ and age 18+ required."
-      rows={live.map((m) => ({ id: m.id, body: m.body, mine: m.mine, status: m.status, createdAt: m.createdAt, author: m.author.handle }))}
-      onSend={(text) => post.send(text)}
+      rows={live.map((m) => ({ id: m.id, body: m.body, mine: m.mine, status: m.status, createdAt: m.createdAt, author: m.author.handle, replyTo: m.replyTo }))}
+      onSend={(text, reply) => post.send(text, reply)}
       placeholder="Message the guild…"
       maxLength={500}
       empty="No messages yet. Rally your guild."

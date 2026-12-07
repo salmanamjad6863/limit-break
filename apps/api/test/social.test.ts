@@ -2,7 +2,7 @@ import { nextLeagueTier, pairKey, raidBossHp } from '@lb/engine';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 import {
-  duelScores, ensureLeagueMembership, giftShield, listConversations, listMessages, markConversationRead, settleLeagueWeek, startingTier, GUILD_MAX, guildHasRoom, joinGuild, liveFriendStreak, mondayOf, monthKey, nextFriendStreak, raidState,
+  duelScores, ensureLeagueMembership, replyPreview, REPLY_UNAVAILABLE, giftShield, listConversations, listMessages, markConversationRead, settleLeagueWeek, startingTier, GUILD_MAX, guildHasRoom, joinGuild, liveFriendStreak, mondayOf, monthKey, nextFriendStreak, raidState,
   shieldGiftedIn, SHIELD_CAP, weeklyTotals,
 } from '../src/modules/social/service';
 import { duelWinner } from '@lb/engine';
@@ -416,6 +416,44 @@ describe('DM unread', () => {
     expect(f.db.convo[myKey()]).toEqual(now);
     await expect(markConversationRead({ ...f.ctx, userId: uuid(99) }, f.db.convo.id)).rejects.toMatchObject({ status: 404 });
     await expect(markConversationRead(f.ctx, uuid(98))).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('message replies', () => {
+  const cards = new Map<string, any>([[FRIEND, { handle: 'rin' }], [ME, { handle: 'me' }]]);
+  const t = (over: Partial<{ id: string; body: string; status: string; authorId: string }> = {}) =>
+    ({ id: uuid(80), body: 'hello', status: 'visible', authorId: FRIEND, ...over });
+
+  it('previews visible targets with the author handle and truncates to 140 chars', () => {
+    expect(replyPreview(t(), ME, new Set(), cards)).toEqual({ id: uuid(80), body: 'hello', authorHandle: 'rin', mine: false });
+    const long = replyPreview(t({ body: 'x'.repeat(300) }), ME, new Set(), cards)!;
+    expect([...long.body].length).toBe(140);
+    expect(long.body.endsWith('…')).toBe(true);
+    expect(replyPreview(t({ authorId: ME, status: 'pending' }), ME, new Set(), cards)).toMatchObject({ body: 'hello', authorHandle: 'me', mine: true });
+    expect(replyPreview(t({ authorId: uuid(55) }), ME, new Set(), cards)!.authorHandle).toBeNull();
+    expect(replyPreview(null, ME, new Set(), cards)).toBeNull();
+  });
+
+  it('collapses held, hidden and blocked targets to "Message unavailable"', () => {
+    for (const target of [t({ status: 'pending' }), t({ status: 'hidden' })]) {
+      expect(replyPreview(target, ME, new Set(), cards)).toEqual({ id: uuid(80), body: REPLY_UNAVAILABLE, authorHandle: null, mine: false });
+    }
+    expect(replyPreview(t(), ME, new Set([FRIEND]), cards)!.body).toBe(REPLY_UNAVAILABLE);
+  });
+
+  it('listMessages attaches replyTo from the included row', async () => {
+    const f = dmFake();
+    const old = f.db.messages[0];
+    const held = f.db.messages[2];
+    f.db.messages.push(
+      { id: uuid(75), conversationId: uuid(70), senderId: ME, body: 're: old', status: 'visible', createdAt: new Date('2026-11-18T11:50:00Z'), replyToId: old.id, replyTo: old },
+      { id: uuid(76), conversationId: uuid(70), senderId: ME, body: 're: held', status: 'visible', createdAt: new Date('2026-11-18T11:55:00Z'), replyToId: held.id, replyTo: held },
+    );
+    const { messages } = await listMessages(f.ctx, f.db.convo.id, undefined, new Date('2026-11-18T12:00:00Z'));
+    const byId = new Map(messages.map((m) => [m.id, m]));
+    expect(byId.get(uuid(75))!.replyTo).toEqual({ id: old.id, body: 'old', authorHandle: 'rin', mine: false });
+    expect(byId.get(uuid(76))!.replyTo).toEqual({ id: held.id, body: REPLY_UNAVAILABLE, authorHandle: null, mine: false });
+    expect(byId.get(uuid(71))!.replyTo).toBeNull();
   });
 });
 

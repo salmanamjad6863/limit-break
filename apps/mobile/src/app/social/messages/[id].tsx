@@ -21,8 +21,9 @@ export default function MessageThread() {
     <ChatView
       header={<ScreenHeader title={peer ? `@${peer.handle}` : 'Messages'} />}
       rows={messages.data?.messages ?? []}
-      onSend={(text) => peer && send.send(peer.userId, text)}
+      onSend={(text, reply) => peer && send.send(peer.userId, text, reply)}
       canSend={!!peer}
+      peerHandle={peer?.handle}
       placeholder="Message…"
       maxLength={1000}
       empty={peer ? `Say hi to @${peer.handle}.` : 'Loading…'}

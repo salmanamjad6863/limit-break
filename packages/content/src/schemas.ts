@@ -59,6 +59,8 @@ export const Cosmetic = z.object({
   classLock: HeroClass.nullable(),
   /** earned from an achievement tier (never sold); granted automatically once that tier is earned */
   unlock: z.object({ achievement: z.string(), tier: z.number().int().min(0).max(3) }).optional(),
+  /** granted automatically on reaching this rank (never sold) */
+  rankReward: z.enum(['D', 'C', 'B', 'A', 'S']).optional(),
   /** how frames / auras are drawn (procedural Skia) */
   style: z.enum(['ring', 'laurel', 'crown', 'flame', 'crystal', 'circuit', 'halo', 'thorns', 'rivets', 'pulse', 'orbit', 'flare', 'storm']).nullable().optional(),
   /** primary, secondary; auras without colors take the hero's own colour */

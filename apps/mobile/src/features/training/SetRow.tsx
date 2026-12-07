@@ -1,10 +1,11 @@
 import { LOAD_STEP, type LoadType, type PlannedSet } from '@lb/engine';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { haptics } from '@/lib/haptics';
 import { useTheme } from '@/theme';
 import { Button, Icon, PressableScale, Text } from '@/ui';
-import { mmss, targetText } from './format';
+import { targetText } from './format';
+import { SetStopwatch } from './SessionClocks';
 import type { LoggedEntry } from './session';
 
 function Mini({ label, value, onChange, step, min = 0, format, large }: { label: string; value: number; onChange: (v: number) => void; step: number; min?: number; format?: (v: number) => string; large?: boolean }) {
@@ -32,8 +33,8 @@ function Mini({ label, value, onChange, step, min = 0, format, large }: { label:
   );
 }
 
-/** One planned set: logged summary, or the active input row. */
-export function SetRow({
+/** One planned set: logged summary, or the active input row. Memoized: pass a stable `onLog`. */
+export const SetRow = memo(function SetRow({
   index,
   label,
   planned,
@@ -69,8 +70,7 @@ export function SetRow({
   const [rir, setRir] = useState<number>(planned.rir);
   const [setType, setSetType] = useState<'normal' | 'drop' | 'failure'>('normal');
   const [running, setRunning] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
-  const started = useRef(0);
+  const [startedAt, setStartedAt] = useState(0);
 
   // follow the coach's auto-adjusted load whenever it changes (adjusted during render, not in an effect)
   const [plannedLoad, setPlannedLoad] = useState(planned.loadKg);
@@ -79,15 +79,15 @@ export function SetRow({
     if (planned.loadKg != null) setLoad(planned.loadKg);
   }
 
+  // buzz once when the target time is reached; the visible clock ticks in <SetStopwatch/> only
   useEffect(() => {
-    if (!running) return;
-    const id = setInterval(() => {
-      const s = Math.floor((Date.now() - started.current) / 1000);
-      setElapsed(s);
-      if (planned.seconds && s === planned.seconds[1]) haptics.success();
-    }, 250);
-    return () => clearInterval(id);
-  }, [running, planned.seconds]);
+    if (!running || !planned.seconds) return;
+    const targetMs = planned.seconds[1] * 1000;
+    const wait = startedAt + targetMs - Date.now();
+    if (wait < 0) return;
+    const id = setTimeout(() => haptics.success(), wait);
+    return () => clearTimeout(id);
+  }, [running, startedAt, planned.seconds]);
 
   const done = !!logged;
   return (
@@ -120,7 +120,7 @@ export function SetRow({
       {active && !done ? (
         timed ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[3] }}>
-            <Text variant="stat" color={running ? c.accentGlow : c.text} style={{ minWidth: 72 }}>{mmss(elapsed)}</Text>
+            <SetStopwatch running={running} startedAt={startedAt} color={running ? c.accentGlow : c.text} style={{ minWidth: 72 }} />
             <View style={{ flex: 1 }}>
               <Button
                 label={running ? 'Stop & log' : 'Start timer'}
@@ -128,11 +128,11 @@ export function SetRow({
                 variant={running ? 'primary' : 'secondary'}
                 onPress={() => {
                   if (running) {
+                    const elapsed = Math.floor((Date.now() - startedAt) / 1000);
                     setRunning(false);
                     onLog({ reps: null, loadKg: null, rir: null, durationS: Math.max(1, elapsed) });
                   } else {
-                    started.current = Date.now();
-                    setElapsed(0);
+                    setStartedAt(Date.now());
                     setRunning(true);
                     haptics.heavy();
                   }
@@ -189,4 +189,4 @@ export function SetRow({
       ) : null}
     </View>
   );
-}
+});

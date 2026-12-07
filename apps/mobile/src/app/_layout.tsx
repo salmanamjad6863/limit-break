@@ -103,12 +103,17 @@ function Bootstrap() {
   // older build (field unknown): wait for the server's answer instead of flashing the consent screen.
   const needsConsent = status === 'signedIn' && onboarded && !!me.data && me.data.consentVersion !== undefined && me.data.consentVersion !== CONSENT_VERSION;
 
+  // Guest-first: a temporary (anonymous) session goes through onboarding and the first quest. The account
+  // (email code) is asked right after that first win and again from Home ("Save your progress"); the guest's
+  // data already lives on the server under that session, so nothing is lost in between.
+  const guest = status === 'signedIn' && isGuest;
   const computed = {
     app: hasSession && onboarded && !needsConsent,
     consent: needsConsent,
     awakening: hasSession && !onboarded,
-    signIn: status === 'signedOut' || (status === 'signedIn' && isGuest),
-    signInModal: status !== 'signedOut',
+    signIn: status === 'signedOut' || guest,
+    // guests open it as a sheet over onboarding or the app; after a sign-out it is the full start screen
+    signInModal: guest,
   };
   // While loading again (sign-in, account switch) the guards keep their last settled values, so the navigator
   // never sees a half-known state; a loading / retry layer covers it instead.
@@ -143,6 +148,8 @@ function Bootstrap() {
           <Stack.Screen name="exercise/[id]" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="workout" options={{ animation: 'slide_from_bottom', gestureEnabled: false }} />
           <Stack.Screen name="profile" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="first-gate" options={{ animation: 'fade', gestureEnabled: false }} />
+          <Stack.Screen name="first-win" options={{ animation: 'fade', gestureEnabled: false }} />
           <Stack.Screen name="trial" options={{ animation: 'slide_from_bottom', gestureEnabled: false }} />
           <Stack.Screen name="diary" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
           <Stack.Screen name="training-settings" options={{ animation: 'slide_from_right' }} />

@@ -27,6 +27,8 @@ export interface CommunityCtx {
   userId: string;
   isGuest: boolean;
   moderatorIds?: string[];
+  /** dev/test only: minimum trust level for everyone */
+  trustFloor?: number;
   classifier?: Classifier;
   extraWords?: string[];
   /** private object storage for photo posts; absent = photos can't be uploaded or shown */
@@ -64,6 +66,7 @@ export async function viewer(ctx: CommunityCtx) {
     upheldReports: upheld,
     handle: pub?.handle ?? null,
     isPublic: pub?.isPublic ?? false,
+    trustFloor: ctx.trustFloor,
   };
   return { ...permissions(input), pub, rank: RANK(profile.state?.rank), input };
 }

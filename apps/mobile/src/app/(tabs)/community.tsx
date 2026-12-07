@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { View } from 'react-native';
 import { Avatar } from '@/features/community/Avatar';
 import { LiveHall, LiveTopHunters } from '@/features/community/Live';
@@ -17,32 +17,40 @@ export default function CommunityScreen() {
   const { spacing } = useTheme();
   // demo builds (no backend) keep the preview; signed-in hunters get the real community
   const live = useSession((s) => s.status === 'signedIn');
-  const Hall = live ? LiveHall : DemoHall;
   const TopHunters = live ? LiveTopHunters : DemoTopHunters;
   const GuildPane = live ? LiveGuild : DemoGuild;
   const qc = useQueryClient();
-  const endReached = useRef<(() => void) | null>(null);
+  const screen = {
+    title: 'Community',
+    subtitle: 'Hunters worldwide, levelling up together.',
+    accent: '#F5C451',
+    right: live ? undefined : <Pill icon="sparkles" label="Preview" />,
+    // pull to refresh the pane you're looking at; the feed loads more on its own near the bottom
+    onRefresh: live ? () => qc.refetchQueries({ queryKey: view === 'guild' ? ['social'] : ['community'], type: 'active' }) : undefined,
+  };
+  const switcher = (
+    <Appear index={1}>
+      <Segmented
+        options={[{ value: 'hall', label: 'The Hall' }, { value: 'top', label: 'Top Hunters' }, { value: 'guild', label: 'Guild' }]}
+        value={view}
+        onChange={(v) => setView(v)}
+      />
+    </Appear>
+  );
+  // the live feed is a virtualized list that owns the scroller (the switcher rides in its header)
+  if (live && view === 'hall') return <LiveHall screen={screen} top={switcher} />;
   return (
-    <Screen title="Community" subtitle="Hunters worldwide, levelling up together." accent="#F5C451" right={live ? undefined : <Pill icon="sparkles" label="Preview" />}
-      // pull to refresh the pane you're looking at; the feed loads more on its own near the bottom
-      onRefresh={live ? () => qc.refetchQueries({ queryKey: view === 'guild' ? ['social'] : ['community'], type: 'active' }) : undefined}
-      onEndReached={live && view === 'hall' ? () => endReached.current?.() : undefined}>
-      <Appear index={1}>
-        <Segmented
-          options={[{ value: 'hall', label: 'The Hall' }, { value: 'top', label: 'Top Hunters' }, { value: 'guild', label: 'Guild' }]}
-          value={view}
-          onChange={(v) => setView(v)}
-        />
-      </Appear>
+    <Screen {...screen}>
+      {switcher}
       <View key={view} style={{ gap: spacing[5] }}>
-        {view === 'hall' ? <Hall endReachedRef={endReached} /> : view === 'top' ? <TopHunters /> : <GuildPane />}
+        {view === 'hall' ? <DemoHall /> : view === 'top' ? <TopHunters /> : <GuildPane />}
       </View>
     </Screen>
   );
 }
 
 /* ---------------- The Hall: global feed ---------------- */
-function DemoHall(_: { endReachedRef?: { current: (() => void) | null } }) {
+function DemoHall() {
   const { c, spacing, radius } = useTheme();
   const [feed, setFeed] = useState<'following' | 'global' | 'rank'>('global');
   const [respected, setRespected] = useState<Record<string, boolean>>({});

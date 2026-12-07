@@ -3,12 +3,14 @@ import { buildQuestFlow } from '@lb/engine';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useMemo } from 'react';
 import { FollowAlongPlayer, type FollowResult } from '@/features/follow';
+import { useFirstGate } from '@/features/onboarding/firstGate';
 import { useQuestActions, useQuests } from '@/features/quests';
 import { useTheme } from '@/theme';
 
 /** Follow-along for a quest (daily, penalty or side): runs the unfinished slots and writes progress back. */
 export default function QuestFollowAlong() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, first } = useLocalSearchParams<{ id: string; first?: string }>();
+  const setFirstResult = useFirstGate((s) => s.setResult);
   const { c } = useTheme();
   const { data } = useQuests();
   const { progress } = useQuestActions();
@@ -32,6 +34,21 @@ export default function QuestFollowAlong() {
       const slot = slots[real]!;
       const amount = slot.unit === 'min' ? Math.floor(v / 60) : v;
       if (amount > 0) patch[String(real)] = (quest.progress[String(real)] ?? 0) + amount;
+    }
+    if (first) {
+      // the First Gate: show the win screen; mutateAsync resolves even after this screen is gone
+      setFirstResult({ status: 'pending' });
+      if (Object.keys(patch).length) {
+        progress.mutateAsync({ quest, progress: patch })
+          .then((r) => setFirstResult({
+            status: 'done',
+            completed: r.quest.status === 'COMPLETED',
+            xp: r.rewards.reduce((n: number, x: { type?: string; amount?: number }) => n + (x.type === 'xp' ? x.amount ?? 0 : 0), 0),
+          }))
+          .catch(() => setFirstResult({ status: 'failed' }));
+      } else setFirstResult({ status: 'done', completed: false, xp: 0 });
+      router.replace('/first-win');
+      return;
     }
     if (Object.keys(patch).length) progress.mutate({ quest, progress: patch });
     router.replace('/quests');

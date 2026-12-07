@@ -86,6 +86,8 @@ model Profile {
   /// Awakening Assessment results — Daily Quest scaling baselines (SYSTEMS.md §4.6)
   baselines          Json?
   notificationsOptIn Boolean           @default(false)
+  /// onboarding health check answered "yes": default workout intensity stays Light
+  healthCaution      Boolean           @default(false)
   /// chosen program + when it was picked (rotation restarts on change) — restored on a new phone
   activeProgramId    String?
   /// equipped achievement title ("Iron Devotee"), shown under the hunter's name
@@ -120,27 +122,27 @@ model Profile {
   posts             Post[]
   comments          Comment[]
   reactions         Reaction[]
-  following         Follow[]           @relation("follower")
-  followers         Follow[]           @relation("followee")
-  blocking          Block[]            @relation("blocker")
-  blockedBy         Block[]            @relation("blocked")
+  following         Follow[]            @relation("follower")
+  followers         Follow[]            @relation("followee")
+  blocking          Block[]             @relation("blocker")
+  blockedBy         Block[]             @relation("blocked")
   reports           Report[]
-  followRequestsOut FollowRequest[]    @relation("followReqFrom")
-  followRequestsIn  FollowRequest[]    @relation("followReqTo")
+  followRequestsOut FollowRequest[]     @relation("followReqFrom")
+  followRequestsIn  FollowRequest[]     @relation("followReqTo")
   guildMemberships  GuildMember[]
   guildMessages     GuildMessage[]
-  guildsLed         Guild[]            @relation("guildLeader")
-  duelsChallenged   Duel[]             @relation("duelChallenger")
-  duelsOpposed      Duel[]             @relation("duelOpponent")
+  guildsLed         Guild[]             @relation("guildLeader")
+  duelsChallenged   Duel[]              @relation("duelChallenger")
+  duelsOpposed      Duel[]              @relation("duelOpponent")
   raidParts         RaidContribution[]
   leagueParts       LeagueMember[]
-  conversationsA    Conversation[]     @relation("convoA")
-  conversationsB    Conversation[]     @relation("convoB")
+  conversationsA    Conversation[]      @relation("convoA")
+  conversationsB    Conversation[]      @relation("convoB")
   messages          Message[]
-  friendStreaksA    FriendStreak[]     @relation("streakA")
-  friendStreaksB    FriendStreak[]     @relation("streakB")
-  shieldsGiven      FriendShieldGift[] @relation("shieldGiver")
-  shieldsReceived   FriendShieldGift[] @relation("shieldReceiver")
+  friendStreaksA    FriendStreak[]      @relation("streakA")
+  friendStreaksB    FriendStreak[]      @relation("streakB")
+  shieldsGiven      FriendShieldGift[]  @relation("shieldGiver")
+  shieldsReceived   FriendShieldGift[]  @relation("shieldReceiver")
   essenceLedger     EssenceLedger[]
   cosmeticsOwned    CosmeticOwned[]
   avatarLoadout     AvatarLoadout?
@@ -471,18 +473,18 @@ model ExerciseNote {
 /// ───────────── Community (SYSTEMS.md §5) ─────────────
 /// The public face of a hunter: a handle (never the real name). No row = not in the community yet.
 model PublicProfile {
-  userId    String   @id @db.Uuid
+  userId      String   @id @db.Uuid
   /// lowercase, 3–20 chars [a-z0-9_.], unique
-  handle    String   @unique
-  isPublic  Boolean  @default(true)
-  bio       String?
+  handle      String   @unique
+  isPublic    Boolean  @default(true)
+  bio         String?
   /// community profile photo in `community-media` (avatars/{userId}/…); shown only when photoStatus = visible
   photoKey    String?
   /// pending | visible | rejected
   photoStatus String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  profile   Profile  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  profile     Profile  @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model Follow {
@@ -718,18 +720,23 @@ model GuildMember {
 }
 
 model GuildMessage {
-  id        String   @id @db.Uuid
-  guildId   String   @db.Uuid
-  authorId  String   @db.Uuid
+  id        String         @id @db.Uuid
+  guildId   String         @db.Uuid
+  authorId  String         @db.Uuid
   body      String
   /// pending | visible | hidden
   status    String
-  createdAt DateTime @default(now())
-  guild     Guild    @relation(fields: [guildId], references: [id], onDelete: Cascade)
-  author    Profile  @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  createdAt DateTime       @default(now())
+  guild     Guild          @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  author    Profile        @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  /// message this one replies to (same guild); nulled if the target is deleted
+  replyToId String?        @db.Uuid
+  replyTo   GuildMessage?  @relation("GuildMessageReply", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies   GuildMessage[] @relation("GuildMessageReply")
 
   @@index([guildId, createdAt])
   @@index([authorId, createdAt])
+  @@index([replyToId])
 }
 
 model Raid {
@@ -789,20 +796,20 @@ model LeagueMember {
 
 /// DM thread between two mutual follows (both 18+)
 model Conversation {
-  id        String    @id @db.Uuid
-  userA     String    @db.Uuid
-  userB     String    @db.Uuid
+  id            String    @id @db.Uuid
+  userA         String    @db.Uuid
+  userB         String    @db.Uuid
   /// open | request
-  status    String    @default("open")
+  status        String    @default("open")
   /// when userA / userB last opened the thread (unread = peer messages after this)
-  readAtA   DateTime?
-  readAtB   DateTime?
+  readAtA       DateTime?
+  readAtB       DateTime?
   /// newest message time: orders the inbox without scanning messages
   lastMessageAt DateTime?
-  createdAt DateTime  @default(now())
-  a         Profile   @relation("convoA", fields: [userA], references: [id], onDelete: Cascade)
-  b         Profile   @relation("convoB", fields: [userB], references: [id], onDelete: Cascade)
-  messages  Message[]
+  createdAt     DateTime  @default(now())
+  a             Profile   @relation("convoA", fields: [userA], references: [id], onDelete: Cascade)
+  b             Profile   @relation("convoB", fields: [userB], references: [id], onDelete: Cascade)
+  messages      Message[]
 
   @@unique([userA, userB])
   @@index([userA, lastMessageAt])
@@ -819,9 +826,14 @@ model Message {
   createdAt      DateTime     @default(now())
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender         Profile      @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  /// message this one replies to (same conversation); nulled if the target is deleted
+  replyToId      String?      @db.Uuid
+  replyTo        Message?     @relation("MessageReply", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies        Message[]    @relation("MessageReply")
 
   @@index([conversationId, createdAt])
   @@index([senderId, createdAt])
+  @@index([replyToId])
 }
 
 /// Private progress photos (SYSTEMS.md §6). Storage bucket `progress-photos` is PRIVATE; never shown in community payloads.
@@ -898,7 +910,7 @@ model CosmeticOwned {
 
 /// Equipped cosmetic ids per slot (null = none / default).
 model AvatarLoadout {
-  userId    String  @id @db.Uuid
+  userId    String   @id @db.Uuid
   body      String?
   hair      String?
   outfit    String?

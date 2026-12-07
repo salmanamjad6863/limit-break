@@ -5,7 +5,8 @@ import {
 import { useMemo, useState } from 'react';
 import { catalog } from './catalog';
 import { useTraining } from './store';
-import { usePersonalContext, useToday } from './today';
+import { defaultModeFor, usePersonalContext, useToday } from './today';
+import { useTrainingProfile } from './profile';
 
 /**
  * The workout a preview is about: today's program day, or a focused workout ("Home Abs").
@@ -43,7 +44,8 @@ export function useWorkoutPlan(focusedId: string | null | undefined, readiness: 
   const ctx = usePersonalContext(readiness);
   const setTodayMode = useTraining((s) => s.setMode);
   const setTodayEdits = useTraining((s) => s.setEdits);
-  const [mode, setMode] = useState<WorkoutMode>(DEFAULT_MODE);
+  const profile = useTrainingProfile();
+  const [mode, setMode] = useState<WorkoutMode>(() => defaultModeFor(profile));
   const [edits, setEdits] = useState<WorkoutEdits>({});
   const f = focusedId ? focusedById.get(focusedId) ?? null : null;
 

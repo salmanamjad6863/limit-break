@@ -37,6 +37,7 @@ const app = createApp({
   allowedOrigins: e.ALLOWED_ORIGINS?.split(',').map((o) => o.trim()).filter(Boolean),
   reportError: e.SENTRY_DSN ? (err, context) => Sentry.captureException(err, { extra: context }) : undefined,
   storage: e.SUPABASE_SERVICE_ROLE_KEY ? supabaseStorage(e.SUPABASE_URL, e.SUPABASE_SERVICE_ROLE_KEY) : undefined,
+  trustFloor: e.NODE_ENV === 'production' ? undefined : e.COMMUNITY_TRUST_FLOOR,
   moderatorIds: e.MODERATOR_IDS?.split(',').map((x) => x.trim()).filter(Boolean),
   classifier: e.ANTHROPIC_API_KEY ? claudeClassifier(e.ANTHROPIC_API_KEY) : undefined,
   imageClassifier: e.ANTHROPIC_API_KEY ? claudeImageClassifier(e.ANTHROPIC_API_KEY) : undefined,

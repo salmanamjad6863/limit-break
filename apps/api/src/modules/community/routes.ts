@@ -19,7 +19,7 @@ const guard = async <T>(fn: () => Promise<T>): Promise<T> => {
 };
 const ctx = (c: Context<AppEnv>): s.CommunityCtx => {
   const d = c.get('deps');
-  return { prisma: d.prisma, userId: c.get('userId'), isGuest: c.get('isGuest'), moderatorIds: d.moderatorIds, classifier: d.classifier, extraWords: d.communityWordlist, storage: d.storage, imageClassifier: d.imageClassifier };
+  return { prisma: d.prisma, userId: c.get('userId'), isGuest: c.get('isGuest'), moderatorIds: d.moderatorIds, trustFloor: d.trustFloor, classifier: d.classifier, extraWords: d.communityWordlist, storage: d.storage, imageClassifier: d.imageClassifier };
 };
 const uuid = z.object({ id: z.uuid() });
 

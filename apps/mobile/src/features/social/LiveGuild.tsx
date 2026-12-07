@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { Share, View } from 'react-native';
 import { useSession } from '@/features/session';
 import { useTheme } from '@/theme';
-import { Appear, Bar, Button, Card, Icon, SectionHeader, Text } from '@/ui';
+import { Appear, Bar, Button, Card, Icon, SectionHeader, SkeletonBlock, SkeletonCard, SkeletonPulse, SkeletonStack, Text } from '@/ui';
 import { TextField } from '@/ui/form';
 import {
   useConversations, useCreateGuild, useDuels, useFriends, useGiftShield, useHunterLicense, useJoinGuild, useLeague,
@@ -65,12 +65,33 @@ function RaidBlock() {
   const create = useCreateGuild();
   const join = useJoinGuild();
   const leave = useLeaveGuild();
+  const profile = useCommunityMe();
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
 
-  if (mine.isLoading) return <Appear index={2}><Text dim>Loading guild…</Text></Appear>;
+  if (mine.isLoading) return (
+    <SkeletonStack gap={spacing[3]}>
+      <SkeletonPulse><SkeletonBlock width="40%" height={16} /></SkeletonPulse>
+      <SkeletonCard icon lines={1} height={10} />
+    </SkeletonStack>
+  );
+
+  // Guilds need a public hunter handle: send the user to pick one instead of failing on Create.
+  if (!guild && profile.data && !profile.data.handle) {
+    return (
+      <Appear index={2} style={{ gap: spacing[3] }}>
+        <SectionHeader title="Your guild" />
+        <Card>
+          <Text variant="headline">Pick your hunter handle first</Text>
+          <Text variant="callout" dim>Guild members see your handle, never your real name. Choose one to create or join a guild.</Text>
+          <Button size="md" icon="at-outline" label="Choose a handle" onPress={() => router.push('/community/handle')} />
+        </Card>
+      </Appear>
+    );
+  }
 
   if (!guild) {
+    const err = create.error ?? join.error;
     return (
       <Appear index={2} style={{ gap: spacing[3] }}>
         <SectionHeader title="Your guild" />
@@ -83,7 +104,7 @@ function RaidBlock() {
           <TextField label="Join code" value={code} onChangeText={setCode} autoCapitalize="characters" placeholder="ABCD12" />
           <Button variant="secondary" size="md" label="Join with code" loading={join.isPending} disabled={code.trim().length < 4}
             onPress={() => join.mutate(code.trim())} />
-          {(create.error || join.error) ? <Text variant="caption" color={c.warning}>{String((create.error ?? join.error)?.message)}</Text> : null}
+          {err ? <Text variant="caption" color={c.warning}>{sentence(err.message)}</Text> : null}
         </Card>
       </Appear>
     );
@@ -243,4 +264,10 @@ function LicenseBlock() {
       </Card>
     </Appear>
   );
+}
+
+/** Server errors come back lowercase ("pick a hunter handle first"): show them as a sentence. */
+function sentence(msg: string) {
+  const s = msg.trim();
+  return s ? `${s[0].toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? '' : '.'}` : 'Something went wrong. Please try again.';
 }

@@ -11,7 +11,7 @@ import { SlotRow } from '@/features/quests/SlotRow';
 import { exerciseName, useTraining } from '@/features/training';
 import { useQuestDeadline } from '@/lib/time';
 import { useTheme } from '@/theme';
-import { Appear, Bar, Button, Icon, Pill, PressableScale, Screen, SectionHeader, SystemWindow, Text } from '@/ui';
+import { Appear, Bar, Button, Icon, Pill, PressableScale, Screen, SectionHeader, SkeletonCard, SkeletonList, SkeletonStack, SystemWindow, Text } from '@/ui';
 
 /** Quests (docs/plans/HOME_QUESTS_REDESIGN.md §4): streak, today's quest, side quests, weekly boss. */
 export default function QuestsScreen() {
@@ -23,7 +23,15 @@ export default function QuestsScreen() {
   const history = useTraining((s) => s.history);
   const challenges = useChallenges();
 
-  if (!data) return <Screen title="Quests"><Text dim>Loading…</Text></Screen>;
+  if (!data) return (
+    <Screen title="Quests" subtitle="Small daily wins that compound.">
+      <SkeletonStack>
+        <SkeletonCard icon lines={1} height={48} />
+        <SkeletonList rows={3} avatar={36} />
+        <SkeletonCard lines={2} />
+      </SkeletonStack>
+    </Screen>
+  );
   const { daily, penalty, streak } = data;
   const dailyDone = daily.status === 'COMPLETED';
   const ritual = daily.progress.option === 1;
@@ -114,6 +122,7 @@ export default function QuestsScreen() {
             {data.sides.map((q) => {
               const def = sideQuests.find((s) => s.id === q.templateId)!;
               const done = q.status === 'COMPLETED';
+              const pending = q.id.startsWith('pending:'); // optimistic row until the server confirms the pick
               const auto = def.verify !== 'manual';
               const verified = def.verify === 'auto:program-workout'
                 ? history.some((h) => h.date === data.date && h.kind === 'program')
@@ -121,7 +130,7 @@ export default function QuestsScreen() {
               return (
                 <SideTile key={q.id} icon={def.icon as never} color={def.color} title={def.title}
                   status={done ? '+15 XP earned' : auto ? (verified ? 'Verified · ready to claim' : 'Verified automatically') : 'Tick it when done'}
-                  action={done ? 'done' : { label: auto ? 'Claim' : 'Done', disabled: auto && !verified, onPress: () => progress.mutate({ quest: q, progress: { done: 1 } }) }} />
+                  action={done ? 'done' : { label: auto ? 'Claim' : 'Done', disabled: pending || (auto && !verified), onPress: () => progress.mutate({ quest: q, progress: { done: 1 } }) }} />
               );
             })}
           </TileGrid>

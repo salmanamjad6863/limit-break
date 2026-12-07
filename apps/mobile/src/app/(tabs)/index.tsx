@@ -7,6 +7,7 @@ import { View } from 'react-native';
 import { activeSlots, questRatio as questRatioOf } from '@lb/contracts';
 import { NextAchievementCard, useAchievements } from '@/features/achievements';
 import { useMyLook } from '@/features/avatar';
+import { firstGate } from '@/features/onboarding/firstGate';
 import { restDayContent } from '@/features/depth';
 import { BossTeaser, HunterCard, StatsChart, TodayList, UpNextCard, type TodayItem } from '@/features/home/HomeCards';
 import { useGameDate, useNutritionDay } from '@/features/nutrition';
@@ -23,7 +24,7 @@ import { env } from '@/lib/env';
 import { storage } from '@/lib/storage';
 import { greeting, useQuestDeadline } from '@/lib/time';
 import { useTheme } from '@/theme';
-import { Appear, Button, Card, Icon, PressableScale, Screen, SectionHeader, SettingsGear, Text } from '@/ui';
+import { Appear, Button, Card, Icon, PressableScale, Screen, SectionHeader, SettingsGear, SkeletonBlock, SkeletonCard, SkeletonList, SkeletonPulse, SkeletonStack, Text } from '@/ui';
 
 /** Home is a dashboard (docs/plans/HOME_QUESTS_REDESIGN.md §3): what's next, today at a glance, who you are. */
 export default function HomeScreen() {
@@ -44,7 +45,19 @@ export default function HomeScreen() {
   const activeWorkout = useWorkoutSession((s) => s.active);
   const stale = useStaleSession();
 
-  if (isLoading || sessionStatus === 'booting') return <Screen><Text dim>Loading…</Text></Screen>;
+  if (isLoading || sessionStatus === 'booting') return (
+    <Screen>
+      <SkeletonStack>
+        <SkeletonPulse style={{ gap: 6 }}>
+          <SkeletonBlock width={110} height={14} />
+          <SkeletonBlock width="55%" height={28} />
+        </SkeletonPulse>
+        <SkeletonCard icon lines={1} />
+        <SkeletonCard icon lines={0} height={56} />
+        <SkeletonList rows={3} avatar={28} />
+      </SkeletonStack>
+    </Screen>
+  );
   if (error || !me) return <Screen><Text color={c.danger}>{"Couldn't reach the server. Your data is safe offline."}</Text></Screen>;
 
   const state = me.state;
@@ -157,10 +170,15 @@ export default function HomeScreen() {
       </Appear>
 
       <ConsentCard />
-      <SaveProgressCard />
       <TrainingProfileCard />
 
       <Appear index={1}>{upNext}</Appear>
+
+      {firstGate.setupOpen() ? (
+        <SetupCard questId={daily && !questDone ? daily.id : null} gateDone={questDone || streak > 0} remindersOn={!!me.notificationsOptIn} />
+      ) : (
+        <SaveProgressCard />
+      )}
 
       <Appear index={2} style={{ gap: spacing[3] }}>
         <SectionHeader title="Your hunter" action="Profile" onAction={() => router.push('/profile')} />
@@ -216,6 +234,65 @@ function ConsentCard() {
 const SAVE_DISMISSED = 'lb.savePrompt.dismissedAt';
 const SAVE_SNOOZE_MS = 3 * 24 * 60 * 60_000;
 
+/**
+ * First two weeks: the setup the short Awakening left for later, as a checklist. Each row opens the screen
+ * that saves it; the card hides once everything is done (or when the hunter hides it).
+ */
+function SetupCard({ questId, gateDone, remindersOn }: { questId: string | null; gateDone: boolean; remindersOn: boolean }) {
+  const { c, spacing, radius } = useTheme();
+  const isGuest = useSession((s) => s.isGuest);
+  const [, bump] = useState(0);
+  const open = (seen: string | null, path: string) => () => {
+    if (seen) firstGate.markSeen(seen);
+    bump((n) => n + 1);
+    router.push(path as never);
+  };
+  const rows = [
+    { key: 'gate', icon: 'flag' as const, title: 'Clear your First Gate', detail: 'A 5-minute quest. Starts your streak.',
+      done: gateDone || firstGate.cleared(), onPress: questId ? open(null, `/workout/quest/${questId}?first=1`) : open(null, '/quests') },
+    { key: 'reminders', icon: 'notifications' as const, title: 'Turn on streak reminders', detail: 'Daily Quest and a warning before a streak breaks.',
+      done: remindersOn, onPress: open(null, '/settings/notifications') },
+    { key: 'nutrition', icon: 'nutrition' as const, title: 'Set nutrition and daily movement', detail: 'Calories, protein and how active you are.',
+      done: firstGate.seen('nutrition'), onPress: open('nutrition', '/diary/settings') },
+    ...(isGuest ? [{ key: 'save', icon: 'mail' as const, title: 'Save your progress', detail: 'Keep your rank and streak on any phone.',
+      done: false, onPress: open(null, '/sign-in?mode=save') }] : []),
+  ];
+  const doneCount = rows.filter((r) => r.done).length;
+  if (doneCount === rows.length || !firstGate.setupOpen()) return null;
+  return (
+    <Card>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <View>
+          <Text variant="label" color={c.accentGlow}>FIRST WEEK</Text>
+          <Text variant="headline">Finish your setup</Text>
+        </View>
+        <Text variant="caption" muted>{`${doneCount} of ${rows.length}`}</Text>
+      </View>
+      <View style={{ height: 4, borderRadius: 2, backgroundColor: c.track, overflow: 'hidden' }}>
+        <View style={{ width: `${(doneCount / rows.length) * 100}%`, height: '100%', backgroundColor: c.accent }} />
+      </View>
+      {rows.map((r) => (
+        <PressableScale key={r.key} haptic="tap" onPress={r.onPress} disabled={r.done} accessibilityRole="button"
+          accessibilityState={{ disabled: r.done }} accessibilityLabel={`${r.title}${r.done ? ', done' : ''}`}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[3], paddingVertical: spacing[1] }}>
+          <View style={{ width: 32, height: 32, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center',
+            backgroundColor: r.done ? `${c.success}22` : `${c.accent}1F` }}>
+            <Icon name={r.done ? 'checkmark' : r.icon} size={16} color={r.done ? c.success : c.accentGlow} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text variant="callout" color={r.done ? c.textDim : c.text} style={r.done ? { textDecorationLine: 'line-through' } : undefined}>{r.title}</Text>
+            {!r.done ? <Text variant="caption" muted>{r.detail}</Text> : null}
+          </View>
+          {!r.done ? <Icon name="chevron-forward" size={16} color={c.textMuted} /> : null}
+        </PressableScale>
+      ))}
+      <PressableScale haptic="tap" onPress={() => { firstGate.hideSetup(); bump((n) => n + 1); }} accessibilityRole="button" style={{ alignSelf: 'flex-start' }}>
+        <Text variant="caption" muted>Hide</Text>
+      </PressableScale>
+    </Card>
+  );
+}
+
 /** "Save your progress, Hunter" (PLAN.md §7): guests are asked after their first workout; "Later" snoozes 3 days. */
 function SaveProgressCard() {
   const { c, spacing } = useTheme();
@@ -224,7 +301,7 @@ function SaveProgressCard() {
   const [dismissedAt, setDismissedAt] = useState(() => storage.getNumber(SAVE_DISMISSED) ?? 0);
   // read the clock once per mount, not on every render
   const [openedAt] = useState(() => Date.now());
-  if (!isGuest || workouts.length === 0 || openedAt - dismissedAt < SAVE_SNOOZE_MS) return null;
+  if (!isGuest || (workouts.length === 0 && !firstGate.cleared()) || openedAt - dismissedAt < SAVE_SNOOZE_MS) return null;
   return (
     <Card tint={c.accent}>
       <Text variant="label" color={c.accentGlow}>SYSTEM</Text>

@@ -27,6 +27,9 @@ describe('Rank Trials API', () => {
     expect(db.state.xp).toBe(3500);
     expect(db.ledger[0]).toMatchObject({ amount: 300, reason: 'rankTrial' });
     expect(db.trials).toHaveLength(1);
+    // D-rank promotion bonus is paid once and ignores the 60/day Essence cap
+    expect(db.essence[0]).toMatchObject({ amount: 100, reason: 'rankReward:D' });
+    expect(db.state.essence).toBe(100);
   });
 
   it('failing starts a 7-day cooldown, and replays are idempotent', async () => {

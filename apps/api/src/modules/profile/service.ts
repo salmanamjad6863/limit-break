@@ -31,6 +31,7 @@ export async function getMe(prisma: PrismaClient, userId: string): Promise<MeRes
           timezone: p.timezone,
           weekdays: p.trainingWeekdays?.length ? p.trainingWeekdays : defaultWeekdays(p.daysPerWeek ?? 3),
           workoutTime: p.workoutTime,
+          caution: p.healthCaution,
         }
       : null;
   const bf = p?.onboardedAt
@@ -101,6 +102,7 @@ export async function completeOnboarding(prisma: PrismaClient, userId: string, i
     sessionMinutes: input.sessionMinutes, questTime: input.questTime, timezone: input.timezone,
     baselines: input.assessment ?? undefined,
     notificationsOptIn: input.notificationsOptIn,
+    healthCaution: input.parqAnyYes,
     consentVersion: input.consentVersion,
     consentedAt: new Date(),
     onboardedAt: new Date(),

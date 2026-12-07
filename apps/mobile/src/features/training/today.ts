@@ -12,6 +12,9 @@ import { recommendedProgramId } from './recommend';
 import { routineAsProgram } from './routines';
 import { useTraining } from './store';
 
+
+/** Hunters who flagged a health concern at onboarding start every day on Light (they can still pick more). */
+export const defaultModeFor = (p: { caution?: boolean }): WorkoutMode => (p.caution ? { ...DEFAULT_MODE, intensity: 'light' } : DEFAULT_MODE);
 export interface Today {
   program: ProgramTemplate;
   /** today is one of the picked weekdays */
@@ -68,7 +71,7 @@ export function useToday(readiness: number | null = null): Today {
       const { day: rDay } = routineDayFor(routine, todayIso);
       const day = routineDay(rDay, catalog);
       const dayIndex = Math.max(0, routine.days.findIndex((d) => d.id === rDay.id));
-      const mode = savedMode?.date === todayIso ? savedMode.value : DEFAULT_MODE;
+      const mode = savedMode?.date === todayIso ? savedMode.value : defaultModeFor(profile);
       const edits = savedEdits?.date === todayIso && savedEdits.dayId === day.id ? savedEdits.value : {};
       const workout = personalizeWorkout(day, catalog, ctx, mode, edits);
       const done = history.map((h) => ({ date: h.date, kind: h.kind, name: h.name }));
@@ -85,7 +88,7 @@ export function useToday(readiness: number | null = null): Today {
     // The training day follows the game day (03:00 rollover, SYSTEMS.md §0), not the calendar.
     const todayIso = gameDate(new Date(), profile.timezone || 'UTC');
     const dayIndex = nextDayIndex(program.days.length, completed);
-    const mode = savedMode?.date === todayIso ? savedMode.value : DEFAULT_MODE;
+    const mode = savedMode?.date === todayIso ? savedMode.value : defaultModeFor(profile);
     const day = program.days[dayIndex]!;
     const edits = savedEdits?.date === todayIso && savedEdits.dayId === day.id ? savedEdits.value : {};
     // level, gender, age, today's mode and the hunter's edits shape the session (docs/plans/TRAIN_REDESIGN.md §4)

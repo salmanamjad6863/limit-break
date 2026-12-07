@@ -102,6 +102,15 @@ export const JoinGuildInput = z.object({
 });
 export type JoinGuildInput = z.input<typeof JoinGuildInput>;
 
+/** Compact preview of the message being replied to (Instagram-style quote). */
+export const MessageReplyDto = z.object({
+  id: z.string(),
+  body: z.string(),
+  authorHandle: z.string().nullable(),
+  mine: z.boolean(),
+});
+export type MessageReplyDto = z.infer<typeof MessageReplyDto>;
+
 export const GuildMessageDto = z.object({
   id: z.string(),
   author: HunterCardDto,
@@ -109,12 +118,14 @@ export const GuildMessageDto = z.object({
   status: z.enum(['pending', 'visible', 'hidden']),
   mine: z.boolean(),
   createdAt: z.string(),
+  replyTo: MessageReplyDto.nullable().default(null),
 });
 export type GuildMessageDto = z.infer<typeof GuildMessageDto>;
 
 export const CreateGuildMessageInput = z.object({
   id: z.uuid(),
   body: z.string().trim().min(1).max(500),
+  replyToId: z.uuid().nullable().optional(),
 });
 export type CreateGuildMessageInput = z.input<typeof CreateGuildMessageInput>;
 
@@ -181,6 +192,7 @@ export const MessageDto = z.object({
   status: z.enum(['pending', 'visible', 'hidden']),
   mine: z.boolean(),
   createdAt: z.string(),
+  replyTo: MessageReplyDto.nullable().default(null),
 });
 export type MessageDto = z.infer<typeof MessageDto>;
 
@@ -189,6 +201,7 @@ export const SendMessageInput = z.object({
   /** start or continue a DM with this hunter (must be mutual follow, both 18+) */
   peerId: z.uuid(),
   body: z.string().trim().min(1).max(1000),
+  replyToId: z.uuid().nullable().optional(),
 });
 export type SendMessageInput = z.input<typeof SendMessageInput>;
 

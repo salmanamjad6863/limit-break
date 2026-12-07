@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { achievements } from '@lb/content';
 import type { AchievementsResponse } from '@lb/contracts';
 import type { PrismaClient } from '@lb/db';
-import { earnedTitles, evaluateAchievements, gameDate, RANK_INDEX, tierEssence, tierXp, timingStats, type AchievementStats } from '@lb/engine';
+import { earnedTitles, evaluateAchievements, gameDate, RANK_INDEX, rankTitles, type Rank, tierEssence, tierXp, timingStats, type AchievementStats } from '@lb/engine';
 import { grantEssence } from '../avatar/essence';
 import { isUniqueViolation } from '../../lib/db';
 import { grantXp } from '../progression/xp';
@@ -94,7 +94,7 @@ async function trophyCase(prisma: PrismaClient, userId: string, stats: Achieveme
     unlockedAt.set(r.achievementId, { ...unlockedAt.get(r.achievementId), [String(r.tier)]: r.unlockedAt.toISOString() });
   }
   const { progress } = evaluateAchievements(achievements, stats, earned);
-  const titles = earnedTitles(achievements, earned);
+  const titles = [...earnedTitles(achievements, earned), ...rankTitles(await hunterRank(prisma, userId))];
   return {
     progress: progress.map((p) => ({ id: p.id, value: p.value, earned: p.earned, next: p.next, ratio: p.ratio, unlockedAt: unlockedAt.get(p.id) ?? {} })),
     titles,
@@ -103,13 +103,21 @@ async function trophyCase(prisma: PrismaClient, userId: string, stats: Achieveme
   };
 }
 
+/** The hunter's rank as the engine sees it (SOVEREIGN counts as S). */
+async function hunterRank(prisma: PrismaClient, userId: string): Promise<Rank> {
+  const st = await prisma.hunterState.findUnique({ where: { userId }, select: { rank: true } });
+  const r = st?.rank ?? 'E';
+  return r === 'SOVEREIGN' ? 'S' : r;
+}
+
 /** Wear an earned title (or none). */
 export async function equipTitle(prisma: PrismaClient, userId: string, title: string | null) {
   if (title) {
     const rows = await prisma.achievementUnlock.findMany({ where: { userId } });
     const earned = new Map<string, number>();
     for (const r of rows) earned.set(r.achievementId, Math.max(earned.get(r.achievementId) ?? -1, r.tier));
-    if (!earnedTitles(achievements, earned).some((t) => t.title === title)) throw new AchievementError(400, 'title not earned');
+    const all = [...earnedTitles(achievements, earned), ...rankTitles(await hunterRank(prisma, userId))];
+    if (!all.some((t) => t.title === title)) throw new AchievementError(400, 'title not earned');
   }
   await prisma.profile.update({ where: { id: userId }, data: { title } });
   return { equippedTitle: title };

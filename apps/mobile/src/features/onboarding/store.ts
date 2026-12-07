@@ -23,10 +23,9 @@ const DEFAULT_DRAFT: Draft = {
   daysPerWeek: 4,
   sessionMinutes: 45,
   questTime: '07:00',
-  heightCm: 175,
-  weightKg: 75,
   bodyFatPct: null,
-  ageYears: 24,
+  // set later from "Finish setup" on Home (Daily movement); a middle value until then
+  lifestyle: 'light',
   fatPreference: 'balanced',
   nutritionMode: 'full',
   assessment: null,

@@ -1,7 +1,7 @@
 import type { CommentDto, HunterCardDto } from '@lb/contracts';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useRef, useState } from 'react';
-import { ActionSheetIOS, Alert, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, TextInput, View } from 'react-native';
+import { useMemo, useRef, useState } from 'react';
+import { ActionSheetIOS, Alert, KeyboardAvoidingView, Platform, FlatList, RefreshControl, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useComments, useCommunityMe, useCreateComment, useDeleteComment, useHunter, usePost, useReport } from '@/features/community/api';
 import { Avatar } from '@/features/community/Avatar';
@@ -13,6 +13,8 @@ import { ScreenBackground } from '@/ui/fx/ScreenBackground';
 
 /** Replies shown under a comment before "View N more replies". */
 const REPLIES_SHOWN = 2;
+const NO_REPLIES: CommentDto[] = [];
+const commentKey = (cm: CommentDto) => cm.id;
 const REPORT_REASONS = [
   { value: 'spam', label: 'Spam' },
   { value: 'harassment', label: 'Harassment or bullying' },
@@ -24,6 +26,11 @@ const REPORT_REASONS = [
  * One post and its discussion (one level of replies): comments as threads, replies collapsed past two,
  * the composer pinned above the keyboard, and sends that appear instantly.
  */
+function Gap() {
+  const { spacing } = useTheme();
+  return <View style={{ height: spacing[4] }} />;
+}
+
 export default function PostScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { c, spacing, radius, type } = useTheme();
@@ -50,9 +57,18 @@ export default function PostScreen() {
     ? mine.data?.hunter ?? { userId: 'me', handle: me.data.handle, heroId: null, heroClass: null, rank: 'E', level: 1, powerLevel: 0, title: null, photoUrl: null, frame: null, aura: null }
     : null;
 
-  const all = comments.data ?? [];
-  const top = all.filter((x) => !x.parentId);
-  const repliesOf = (pid: string) => all.filter((x) => x.parentId === pid);
+  const all = comments.data ?? NO_REPLIES;
+  // one pass instead of re-filtering every comment per thread
+  const { top, byParent } = useMemo(() => {
+    const t: CommentDto[] = [];
+    const m = new Map<string, CommentDto[]>();
+    for (const x of all) {
+      if (!x.parentId) t.push(x);
+      else m.set(x.parentId, [...(m.get(x.parentId) ?? []), x]);
+    }
+    return { top: t, byParent: m };
+  }, [all]);
+  const repliesOf = (pid: string) => byParent.get(pid) ?? NO_REPLIES;
   // mirrors the server rules so the box never offers a comment that would be refused
   const canComment = !!post && post.status === 'visible' && !!me.data?.can.comment && !!myCard
     && (post.mine || post.commentsMode === 'all' || (post.commentsMode === 'followers' && followsAuthor));
@@ -145,49 +161,61 @@ export default function PostScreen() {
       <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScreenHeader title="Post" />
-          <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
+          <FlatList
+            data={post ? top : NO_REPLIES}
+            keyExtractor={commentKey}
+            extraData={open}
+            keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={c.textDim} />}
-            contentContainerStyle={{ padding: spacing[4], gap: spacing[4], paddingBottom: spacing[8], width: '100%', maxWidth: 560, alignSelf: 'center' }}>
-            {post ? <PostCard post={post} canReact={!!me.data?.can.react} showComments={false} /> : null}
-            {postQ.isLoading ? <Card><Text dim>Loading post…</Text></Card> : null}
-            {postQ.isError && !post ? (
-              <Card>
-                <Text variant="headline">This post isn’t available</Text>
-                <Text variant="callout" dim>It may have been deleted, or you can’t see it.</Text>
-                <Button variant="secondary" size="md" label="Back" onPress={() => router.back()} />
-              </Card>
-            ) : null}
-
-            {post ? (
-              <View style={{ gap: spacing[4] }}>
-                <Text variant="label" muted>{visibleCount ? `${visibleCount} ${visibleCount === 1 ? 'comment' : 'comments'}` : 'Comments'}</Text>
-                {comments.isLoading ? <Text variant="callout" dim>Loading comments…</Text> : null}
-                {comments.isError && !comments.data ? (
-                  <Button variant="ghost" size="md" icon="refresh" label="Couldn’t load comments · Try again" onPress={() => void comments.refetch()} />
+            contentContainerStyle={{ padding: spacing[4], paddingBottom: spacing[8], width: '100%', maxWidth: 560, alignSelf: 'center' }}
+            ItemSeparatorComponent={Gap}
+            ListHeaderComponent={
+              <View style={{ gap: spacing[4], marginBottom: post && top.length ? spacing[4] : 0 }}>
+                {post ? <PostCard post={post} canReact={!!me.data?.can.react} showComments={false} /> : null}
+                {postQ.isLoading ? <Card><Text dim>Loading post…</Text></Card> : null}
+                {postQ.isError && !post ? (
+                  <Card>
+                    <Text variant="headline">This post isn’t available</Text>
+                    <Text variant="callout" dim>It may have been deleted, or you can’t see it.</Text>
+                    <Button variant="secondary" size="md" label="Back" onPress={() => router.back()} />
+                  </Card>
                 ) : null}
-                {top.map((cm) => {
-                  const replies = repliesOf(cm.id);
-                  const expanded = open[cm.id] || replies.length <= REPLIES_SHOWN;
-                  const shown = expanded ? replies : replies.slice(0, REPLIES_SHOWN);
-                  return (
-                    <View key={cm.id} style={{ gap: spacing[3] }}>
-                      {row(cm)}
-                      {shown.length ? (
-                        <View style={{ marginLeft: 46, gap: spacing[3] }}>
-                          {shown.map((r) => row(r, true))}
-                          {!expanded ? (
-                            <PressableScale haptic="tap" onPress={() => setOpen((o) => ({ ...o, [cm.id]: true }))} accessibilityRole="button">
-                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[2] }}>
-                                <View style={{ width: 20, height: 1, backgroundColor: c.border }} />
-                                <Text variant="caption" color={c.textDim}>{`View ${replies.length - REPLIES_SHOWN} more ${replies.length - REPLIES_SHOWN === 1 ? 'reply' : 'replies'}`}</Text>
-                              </View>
-                            </PressableScale>
-                          ) : null}
-                        </View>
+                {post ? (
+                  <>
+                    <Text variant="label" muted>{visibleCount ? `${visibleCount} ${visibleCount === 1 ? 'comment' : 'comments'}` : 'Comments'}</Text>
+                    {comments.isLoading ? <Text variant="callout" dim>Loading comments…</Text> : null}
+                    {comments.isError && !comments.data ? (
+                      <Button variant="ghost" size="md" icon="refresh" label="Couldn’t load comments · Try again" onPress={() => void comments.refetch()} />
+                    ) : null}
+                  </>
+                ) : null}
+              </View>
+            }
+            renderItem={({ item: cm }) => {
+              const replies = repliesOf(cm.id);
+              const expanded = open[cm.id] || replies.length <= REPLIES_SHOWN;
+              const shown = expanded ? replies : replies.slice(0, REPLIES_SHOWN);
+              return (
+                <View style={{ gap: spacing[3] }}>
+                  {row(cm)}
+                  {shown.length ? (
+                    <View style={{ marginLeft: 46, gap: spacing[3] }}>
+                      {shown.map((r) => row(r, true))}
+                      {!expanded ? (
+                        <PressableScale haptic="tap" onPress={() => setOpen((o) => ({ ...o, [cm.id]: true }))} accessibilityRole="button">
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[2] }}>
+                            <View style={{ width: 20, height: 1, backgroundColor: c.border }} />
+                            <Text variant="caption" color={c.textDim}>{`View ${replies.length - REPLIES_SHOWN} more ${replies.length - REPLIES_SHOWN === 1 ? 'reply' : 'replies'}`}</Text>
+                          </View>
+                        </PressableScale>
                       ) : null}
                     </View>
-                  );
-                })}
+                  ) : null}
+                </View>
+              );
+            }}
+            ListFooterComponent={post && ((comments.data && !all.length) || comments.hasNextPage || (all.length > 0 && !comments.isLoading) || (!canComment && me.data)) ? (
+              <View style={{ gap: spacing[4], paddingTop: spacing[4] }}>
                 {comments.data && !all.length ? (
                   <View style={{ alignItems: 'center', gap: spacing[2], paddingVertical: spacing[6] }}>
                     <Icon name="chatbubble-ellipses-outline" size={28} color={c.textMuted} />
@@ -212,8 +240,8 @@ export default function PostScreen() {
                   </Text>
                 ) : null}
               </View>
-            ) : null}
-          </ScrollView>
+            ) : undefined}
+          />
 
           {canComment ? (
             <View style={{ paddingHorizontal: spacing[4], paddingTop: spacing[2], paddingBottom: spacing[2], gap: spacing[2], borderTopWidth: 1, borderColor: c.border, backgroundColor: c.background }}>

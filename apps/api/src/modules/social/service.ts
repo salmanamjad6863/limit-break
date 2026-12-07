@@ -7,7 +7,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import type {
   ConversationDto, CreateDuelInput, CreateGuildInput, CreateGuildMessageInput, DuelDto, FollowRequestDto, FriendStreakDto,
   FriendsResponse, GuildDto, GuildMemberDto, GuildMessageDto, HunterLicenseDto, JoinGuildInput, LeagueDto, MessageDto,
-  RaidContributionDto, RaidDto, SendMessageInput,
+  MessageReplyDto, RaidContributionDto, RaidDto, SendMessageInput,
 } from '@lb/contracts';
 import type { PrismaClient } from '@lb/db';
 import {
@@ -562,12 +562,51 @@ export async function leaveGuild(ctx: SocialCtx, guildId: string) {
   return { ok: true };
 }
 
+/* ---------------- replies (guild chat + DMs) ---------------- */
+
+export const REPLY_PREVIEW_MAX = 140;
+export const REPLY_UNAVAILABLE = 'Message unavailable';
+const REPLY_SELECT = { id: true, body: true, status: true } as const;
+const cantReply = () => bad(400, 'can’t reply to that message');
+
+/** The replied-to message, normalised across GuildMessage (authorId) and Message (senderId). */
+type ReplyTarget = { id: string; body: string; status: string; authorId: string };
+type Card = GuildMessageDto['author'];
+
+/** Can `userId` see (and so quote) this message? Visible and not from a blocked hunter, or their own (any status). */
+const replyVisible = (t: ReplyTarget, userId: string, blocked: ReadonlySet<string>) =>
+  t.authorId === userId || (t.status === 'visible' && !blocked.has(t.authorId));
+
+const truncate = (body: string, max = REPLY_PREVIEW_MAX) => {
+  const chars = [...body];
+  return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : body;
+};
+
+/** Quote preview for the message a row replies to; held/hidden/blocked targets collapse to "Message unavailable". */
+export function replyPreview(t: ReplyTarget | null | undefined, userId: string, blocked: ReadonlySet<string>, cards: ReadonlyMap<string, Card>): MessageReplyDto | null {
+  if (!t) return null;
+  if (!replyVisible(t, userId, blocked)) return { id: t.id, body: REPLY_UNAVAILABLE, authorHandle: null, mine: false };
+  return { id: t.id, body: truncate(t.body), authorHandle: cards.get(t.authorId)?.handle ?? null, mine: t.authorId === userId };
+}
+
 /* ---------------- guild chat ---------------- */
 
-type GuildMessageRow = Awaited<ReturnType<PrismaClient['guildMessage']['findMany']>>[number];
+type GuildReplyRow = { id: string; body: string; status: string; authorId: string };
+type GuildMessageRow = Awaited<ReturnType<PrismaClient['guildMessage']['findMany']>>[number] & { replyTo?: GuildReplyRow | null };
 
-function toGuildMessage(r: GuildMessageRow, author: GuildMessageDto['author'], userId: string): GuildMessageDto {
-  return { id: r.id, author, body: r.body, status: r.status as GuildMessageDto['status'], mine: r.authorId === userId, createdAt: r.createdAt.toISOString() };
+const guildTarget = (r: GuildMessageRow): ReplyTarget | null => (r.replyToId && r.replyTo ? r.replyTo : null);
+
+function toGuildMessage(r: GuildMessageRow, author: GuildMessageDto['author'], userId: string, replyTo: MessageReplyDto | null = null): GuildMessageDto {
+  return { id: r.id, author, body: r.body, status: r.status as GuildMessageDto['status'], mine: r.authorId === userId, createdAt: r.createdAt.toISOString(), replyTo };
+}
+
+/** Reply preview for a single guild message (send / idempotent replay paths). */
+async function guildReplyFor(prisma: PrismaClient, userId: string, replyToId: string | null | undefined): Promise<MessageReplyDto | null> {
+  if (!replyToId) return null;
+  const t = await prisma.guildMessage.findUnique({ where: { id: replyToId }, select: { ...REPLY_SELECT, authorId: true } });
+  if (!t) return null;
+  const [blocked, cards] = await Promise.all([blockedIds(prisma, userId), hunterCards(prisma, [t.authorId])]);
+  return replyPreview(t, userId, blocked, cards);
 }
 
 export async function listGuildMessages(ctx: SocialCtx, guildId: string, before?: string): Promise<{ messages: GuildMessageDto[] }> {
@@ -582,12 +621,15 @@ export async function listGuildMessages(ctx: SocialCtx, guildId: string, before?
       ...(cutoff && !Number.isNaN(cutoff.getTime()) ? { createdAt: { lt: cutoff } } : {}),
     },
     orderBy: { createdAt: 'desc' }, take: 50,
-  });
-  const cards = await hunterCards(prisma, rows.map((r) => r.authorId));
+    include: { replyTo: { select: { ...REPLY_SELECT, authorId: true } } },
+  }) as GuildMessageRow[];
+  const blocked = new Set(hidden);
+  // one batch for authors and quoted authors (no N+1)
+  const cards = await hunterCards(prisma, [...rows.map((r) => r.authorId), ...rows.flatMap((r) => guildTarget(r)?.authorId ?? [])]);
   return {
     messages: rows.reverse().flatMap((r) => {
       const author = cards.get(r.authorId);
-      return author ? [toGuildMessage(r, author, userId)] : [];
+      return author ? [toGuildMessage(r, author, userId, replyPreview(guildTarget(r), userId, blocked, cards))] : [];
     }),
   };
 }
@@ -601,16 +643,27 @@ export async function postGuildMessage(ctx: SocialCtx, guildId: string, input: C
   const dup = await prisma.guildMessage.findUnique({ where: { id: input.id } });
   if (dup) {
     if (dup.authorId !== userId || dup.guildId !== guildId) throw bad(409, 'message id already used');
-    return toGuildMessage(dup, card, userId);
+    return toGuildMessage(dup, card, userId, await guildReplyFor(prisma, userId, dup.replyToId));
   }
   if (v.isMinor) throw bad(403, 'guild chat is for hunters 18 and over');
   if (v.trustLevel < 1) throw bad(403, 'guild chat unlocks after 3 days and 3 workouts');
   const recent = await prisma.guildMessage.count({ where: { authorId: userId, createdAt: { gte: new Date(Date.now() - 3_600_000) } } });
   if (recent >= MESSAGES_PER_HOUR) throw bad(429, 'too many messages; take a breather');
+  let replyTo: MessageReplyDto | null = null;
+  if (input.replyToId) {
+    const t = await prisma.guildMessage.findUnique({ where: { id: input.replyToId }, select: { ...REPLY_SELECT, authorId: true, guildId: true } });
+    if (!t || t.guildId !== guildId) throw cantReply();
+    const blocked = await blockedIds(prisma, userId);
+    if (!replyVisible(t, userId, blocked)) throw cantReply();
+    const cards = t.authorId === userId ? new Map([[userId, card]]) : await hunterCards(prisma, [t.authorId]);
+    replyTo = replyPreview(t, userId, blocked, cards);
+  }
   const verdict = await moderate(input.body, { classifier: ctx.classifier, trustLevel: v.trustLevel, extraWords: ctx.extraWords });
-  const row = await prisma.guildMessage.create({ data: { id: input.id, guildId, authorId: userId, body: input.body, status: verdict.allow ? 'visible' : 'pending' } });
+  const row = await prisma.guildMessage.create({
+    data: { id: input.id, guildId, authorId: userId, body: input.body, status: verdict.allow ? 'visible' : 'pending', replyToId: input.replyToId ?? null },
+  });
   await audit(prisma, 'guild_message', row.id, verdict);
-  return toGuildMessage(row, card, userId);
+  return toGuildMessage(row, card, userId, replyTo);
 }
 
 /* ---------------- raids ---------------- */
@@ -844,10 +897,22 @@ async function conversationWith(prisma: PrismaClient, userId: string, peerId: st
   }
 }
 
-type MessageRow = Awaited<ReturnType<PrismaClient['message']['findMany']>>[number];
-const toMessage = (m: MessageRow, userId: string): MessageDto => ({
-  id: m.id, senderId: m.senderId, body: m.body, status: m.status as MessageDto['status'], mine: m.senderId === userId, createdAt: m.createdAt.toISOString(),
+type DmReplyRow = { id: string; body: string; status: string; senderId: string };
+type MessageRow = Awaited<ReturnType<PrismaClient['message']['findMany']>>[number] & { replyTo?: DmReplyRow | null };
+const toMessage = (m: MessageRow, userId: string, replyTo: MessageReplyDto | null = null): MessageDto => ({
+  id: m.id, senderId: m.senderId, body: m.body, status: m.status as MessageDto['status'], mine: m.senderId === userId, createdAt: m.createdAt.toISOString(), replyTo,
 });
+
+const dmTarget = (t: DmReplyRow | null | undefined): ReplyTarget | null => (t ? { id: t.id, body: t.body, status: t.status, authorId: t.senderId } : null);
+
+/** Reply preview for a single DM (send / idempotent replay paths). */
+async function dmReplyFor(prisma: PrismaClient, userId: string, replyToId: string | null | undefined): Promise<MessageReplyDto | null> {
+  if (!replyToId) return null;
+  const t = dmTarget(await prisma.message.findUnique({ where: { id: replyToId }, select: { ...REPLY_SELECT, senderId: true } }));
+  if (!t) return null;
+  const [blocked, cards] = await Promise.all([blockedIds(prisma, userId), hunterCards(prisma, [t.authorId])]);
+  return replyPreview(t, userId, blocked, cards);
+}
 
 const shownTo = (userId: string) => ({ OR: [{ status: 'visible' }, { senderId: userId, status: { in: ['pending', 'hidden'] } }] });
 
@@ -921,8 +986,13 @@ export async function listMessages(ctx: SocialCtx, conversationId: string, befor
   const rows = await prisma.message.findMany({
     where: { conversationId, ...shownTo(userId), ...(cutoff && !Number.isNaN(cutoff.getTime()) ? { createdAt: { lt: cutoff } } : {}) },
     orderBy: { createdAt: 'desc' }, take: 50,
-  });
-  return { messages: rows.reverse().map((m) => toMessage(m, userId)) };
+    include: { replyTo: { select: { ...REPLY_SELECT, senderId: true } } },
+  }) as MessageRow[];
+  const quoted = rows.flatMap((m) => (m.replyToId ? dmTarget(m.replyTo) ?? [] : []));
+  // the peer isn't blocked (ownConversation checked), so only handles are needed: one batch for every quoted sender
+  const cards = quoted.length ? await hunterCards(prisma, quoted.map((t) => t.authorId)) : new Map<string, Card>();
+  const blocked = new Set<string>();
+  return { messages: rows.reverse().map((m) => toMessage(m, userId, m.replyToId ? replyPreview(dmTarget(m.replyTo), userId, blocked, cards) : null)) };
 }
 
 export async function sendMessage(ctx: SocialCtx, input: SendMessageInput & { body: string }): Promise<MessageDto> {
@@ -931,18 +1001,28 @@ export async function sendMessage(ctx: SocialCtx, input: SendMessageInput & { bo
   const dup = await prisma.message.findUnique({ where: { id: input.id } });
   if (dup) {
     if (dup.senderId !== userId) throw bad(409, 'message id already used');
-    return toMessage(dup, userId);
+    return toMessage(dup, userId, await dmReplyFor(prisma, userId, dup.replyToId));
   }
   await assertCanDm(ctx, v, input.peerId);
   const recent = await prisma.message.count({ where: { senderId: userId, createdAt: { gte: new Date(Date.now() - 3_600_000) } } });
   if (recent >= MESSAGES_PER_HOUR) throw bad(429, 'too many messages; take a breather');
   const c = (await conversationWith(prisma, userId, input.peerId, true))!;
+  let replyTo: MessageReplyDto | null = null;
+  if (input.replyToId) {
+    const raw = await prisma.message.findUnique({ where: { id: input.replyToId }, select: { ...REPLY_SELECT, senderId: true, conversationId: true } });
+    const t = dmTarget(raw);
+    // assertCanDm already ruled out a blocked peer
+    if (!raw || !t || raw.conversationId !== c.id || !replyVisible(t, userId, new Set())) throw cantReply();
+    replyTo = replyPreview(t, userId, new Set(), await hunterCards(prisma, [t.authorId]));
+  }
   const verdict = await moderate(input.body, { classifier: ctx.classifier, trustLevel: v.trustLevel, extraWords: ctx.extraWords });
-  const row = await prisma.message.create({ data: { id: input.id, conversationId: c.id, senderId: userId, body: input.body, status: verdict.allow ? 'visible' : 'pending' } });
+  const row = await prisma.message.create({
+    data: { id: input.id, conversationId: c.id, senderId: userId, body: input.body, status: verdict.allow ? 'visible' : 'pending', replyToId: input.replyToId ?? null },
+  });
   // keeps the inbox ordered without scanning messages
   await prisma.conversation.update({ where: { id: c.id }, data: { lastMessageAt: row.createdAt } });
   await audit(prisma, 'message', row.id, verdict);
-  return toMessage(row, userId);
+  return toMessage(row, userId, replyTo);
 }
 
 /* ---------------- Hunter License ---------------- */

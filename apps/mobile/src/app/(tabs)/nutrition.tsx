@@ -6,7 +6,7 @@ import { View } from 'react-native';
 import { MEALS, useFoodDraft, useGameDate, useNutritionActions, useNutritionDay, useNutritionDays, useNutritionSummary } from '@/features/nutrition';
 import { ActionChip, MealCard, mondayOf, shiftDate, SummaryCard, WaterCard, WeekStrip, WeightCard } from '@/features/nutrition/NutritionCards';
 import { useTheme } from '@/theme';
-import { Appear, Button, Card, Icon, PressableScale, Screen, SectionHeader, Text } from '@/ui';
+import { Appear, Button, Card, Icon, PressableScale, Screen, SectionHeader, SkeletonBlock, SkeletonCard, SkeletonStack, Text } from '@/ui';
 
 const label = (date: string, today: string) =>
   date === today ? 'Today' : date === shiftDate(today, -1) ? 'Yesterday'
@@ -30,7 +30,16 @@ export default function NutritionScreen() {
       <Icon name="options-outline" size={18} color={c.text} />
     </PressableScale>
   );
-  if (!data) return <Screen title="Nutrition" right={settings}><Text dim>Loading…</Text></Screen>;
+  if (!data) return (
+    <Screen title="Nutrition" subtitle={label(date, today)} accent={c.mana} right={settings}>
+      <SkeletonStack>
+        <SkeletonBlock height={64} radius={16} />
+        <SkeletonCard lines={2} height={120} />
+        <SkeletonCard lines={1} />
+        <SkeletonCard lines={1} />
+      </SkeletonStack>
+    </Screen>
+  );
 
   if (data.settings.nutritionMode === 'off') {
     return (

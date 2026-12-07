@@ -1,8 +1,9 @@
 import { assessmentNorms, exercises } from '@lb/content';
 import type { FitnessTests, ProgressionResponse, TrialAttemptInput, TrialAttemptResponse } from '@lb/contracts';
 import type { PrismaClient } from '@lb/db';
-import { computeTrueStats, evaluateTrial, gameDate, RANK_REQUIREMENTS, scoreTrialEvents, trialStatus, XP, type HeroClass, type Rank } from '@lb/engine';
+import { computeTrueStats, evaluateTrial, gameDate, RANK_REQUIREMENTS, RANK_REWARDS, scoreTrialEvents, trialStatus, XP, type HeroClass, type Rank } from '@lb/engine';
 import { grantXp } from './xp';
+import { grantEssence } from '../avatar/essence';
 import { isUniqueViolation } from '../../lib/db';
 
 type Tx = Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>;
@@ -164,6 +165,8 @@ async function attemptTrialTx(prisma: PrismaClient, userId: string, input: Trial
       await tx.hunterState.update({ where: { userId }, data: { rank: target } });
       rewards.push({ type: 'rankUp', from: rank, to: target });
       rewards.push(...(await grantXp(tx, { userId, eventId: input.id, localDate, amount: XP.rankTrialPass, reason: 'rankTrial' })));
+      // one-time promotion bonus; the rank's cosmetics and title unlock from the new rank itself
+      await grantEssence(tx, { userId, eventId: input.id, localDate, amount: RANK_REWARDS[target].essence, reason: `rankReward:${target}`, uncapped: true });
     }
     await tx.trialAttempt.create({
       data: {

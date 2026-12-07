@@ -5,7 +5,7 @@ import { View } from 'react-native';
 import { HealthSyncCard } from '@/features/health/HealthSyncCard';
 import { useNutritionActions, useNutritionSummary } from '@/features/nutrition';
 import { useTheme } from '@/theme';
-import { Button, Card, Page, PressableScale, ScreenHeader, SectionHeader, Text } from '@/ui';
+import { Button, Card, Page, PressableScale, ScreenHeader, SectionHeader, SkeletonBlock, SkeletonList, SkeletonPulse, SkeletonStack, Text } from '@/ui';
 import { Segmented, TextField } from '@/ui/form';
 
 const GOALS = [
@@ -25,7 +25,19 @@ export default function NutritionSettingsScreen() {
   const [fat, setFat] = useState<string | null>(null);
   const [bf, setBf] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  if (!data) return <Page header={<ScreenHeader title="Nutrition settings" />}><Text dim>Loading…</Text></Page>;
+  if (!data) return (
+    <Page accent={c.mana} header={<ScreenHeader title="Nutrition settings" />}>
+      <SectionHeader title="Goal" />
+      <SkeletonStack gap={spacing[4]}>
+        <SkeletonPulse style={{ gap: spacing[4] }}>
+          <SkeletonBlock height={40} radius={12} />
+          <SkeletonBlock width="70%" height={32} radius={16} />
+          <SkeletonBlock height={12} />
+        </SkeletonPulse>
+        <SkeletonList rows={3} avatar={0} />
+      </SkeletonStack>
+    </Page>
+  );
   const cur = s ?? data.settings;
   const set = (p: Partial<NutritionSettings>) => setS({ ...cur, ...p });
   // rates are BMI/age-gated by the engine; when the goal changes, pick that goal's default

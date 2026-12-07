@@ -18,7 +18,8 @@ export class EssenceError extends Error {
 /** Idempotent credit. Caps positive grants per localDate; spends (amount < 0) are uncapped here — caller checks balance. */
 export async function grantEssence(
   tx: Tx,
-  i: { userId: string; eventId: string; localDate: string; amount: number; reason: string },
+  /** uncapped: one-time bonuses (rank promotion) that must not be clipped by the daily cap */
+  i: { userId: string; eventId: string; localDate: string; amount: number; reason: string; uncapped?: boolean },
 ): Promise<{ granted: number; balance: number }> {
   const existing = await tx.essenceLedger.findUnique({ where: { eventId_reason: { eventId: i.eventId, reason: i.reason } } });
   if (existing) {
@@ -31,7 +32,7 @@ export async function grantEssence(
   }
 
   let amount = i.amount;
-  if (amount > 0) {
+  if (amount > 0 && !i.uncapped) {
     const today = await tx.essenceLedger.aggregate({
       where: { userId: i.userId, localDate: i.localDate, amount: { gt: 0 } },
       _sum: { amount: true },

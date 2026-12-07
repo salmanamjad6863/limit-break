@@ -1,5 +1,5 @@
 import { achievementById, cosmetics } from '@lb/content';
-import { describeTier, tierName, tierXp } from '@lb/engine';
+import { describeTier, RANK_REWARDS, tierName, tierXp } from '@lb/engine';
 import { rankColor } from '@lb/tokens';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -7,7 +7,7 @@ import Animated, { FadeIn, FadeOut, ZoomIn } from 'react-native-reanimated';
 import { haptics } from '@/lib/haptics';
 import { useTheme } from '@/theme';
 import { Text } from '@/ui';
-import { AchievementBadge, ParticleBurst, RankBadge, TIER_METAL } from '@/ui/fx';
+import { AchievementBadge, ParticleBurst, RankEmblem, TIER_METAL } from '@/ui/fx';
 import type { IconName } from '@/ui';
 import { CountUp, GlitchText, TypewriterText } from '@/ui/motion';
 import { useCelebrations, type Celebration } from './store';
@@ -17,7 +17,16 @@ function copyFor(c: Celebration): { kicker: string; headline: string; line: stri
     case 'levelUp':
       return { kicker: '[ SYSTEM ]', headline: 'LEVEL UP', line: `Ability Points +${c.ap}. Your limits have been rewritten.` };
     case 'rankUp':
-      return { kicker: '[ PROMOTION ]', headline: `${c.to}-RANK`, line: `You have surpassed ${c.from}-Rank.`, color: rankColor[c.to] };
+    {
+      const r = c.to === 'E' ? null : RANK_REWARDS[c.to];
+      const looks = (r?.cosmetics ?? []).map((id) => cosmetics.find((x) => x.id === id)?.name).filter(Boolean);
+      return {
+        kicker: '[ PROMOTION ]', headline: `${c.to}-RANK`, color: rankColor[c.to],
+        line: r
+          ? `You have surpassed ${c.from}-Rank. Title: ${r.title} · +${r.essence.toLocaleString()} Essence${looks.length ? ` · Unlocked: ${looks.join(', ')}` : ''}`
+          : `You have surpassed ${c.from}-Rank.`,
+      };
+    }
     case 'pr':
       return { kicker: '[ LIMIT BROKEN ]', headline: 'NEW RECORD', line: `Estimated max: ${Math.round(c.e1rmKg)} kg` };
     case 'title':
@@ -77,7 +86,7 @@ export function CinematicOverlay() {
         style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing[6] }}>
         <ParticleBurst width={width} height={height} color={color} trigger={burst} />
         <Animated.View entering={ZoomIn.springify().damping(12).stiffness(140)} style={{ alignItems: 'center', gap: spacing[3] }}>
-          {current.type === 'rankUp' ? <RankBadge rank={current.to} size={150} /> : null}
+          {current.type === 'rankUp' ? <RankEmblem rank={current.to} size={200} /> : null}
           {current.type === 'achievement' && achievementById.get(current.achievementId) ? (
             <AchievementBadge size={160} icon={achievementById.get(current.achievementId)!.icon as IconName}
               tier={tierName(achievementById.get(current.achievementId)!, current.tier)} />

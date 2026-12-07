@@ -4,6 +4,7 @@ import { rankColor, statColors } from '@lb/tokens';
 import { router } from 'expo-router';
 import { Alert, View } from 'react-native';
 import { RankCarousel, useMe, useProgression, useVerifyTrial } from '@/features/progression';
+import { XpChart } from '@/features/progression/XpChart';
 import { exerciseName } from '@/features/training';
 import { useTheme } from '@/theme';
 import { Appear, Bar, Button, Card, CountUp, Icon, Page, Pill, PressableScale, ScreenHeader, SectionHeader, SettingsGear, Text } from '@/ui';
@@ -48,7 +49,6 @@ export default function HunterProfile() {
   const s = prog.stats as Record<'STR' | 'AGI' | 'END' | 'VIT' | 'SPI', number>;
   const power = powerLevel(s, lp.level);
   const t = prog.trial;
-  const maxXp = Math.max(50, ...prog.xpByDay.map((d) => d.xp));
 
   return (
     <Page accent={hero.accent} header={<ScreenHeader title="Hunter profile" right={<SettingsGear />} />}>
@@ -118,7 +118,7 @@ export default function HunterProfile() {
 
       {/* Rank ladder */}
       <Appear index={1} style={{ gap: spacing[3] }}>
-        <SectionHeader title="Rank mastery" />
+        <SectionHeader title="Rank mastery" action="Rewards" onAction={() => router.push('/ranks')} />
         <RankCarousel rank={rank} level={lp.level} next={t.target ?? null} />
         {t.target ? (
           <Card tint={rankColor[t.target]}>
@@ -164,18 +164,7 @@ export default function HunterProfile() {
       <Appear index={3} style={{ gap: spacing[3] }}>
         <SectionHeader title="XP · last 14 days" />
         <Card>
-          <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 4, height: 96 }} accessibilityLabel="XP per day chart">
-            {prog.xpByDay.map((d) => (
-              <View key={d.date} style={{ flex: 1, alignItems: 'center', justifyContent: 'flex-end', height: '100%' }}>
-                <View style={{ width: '100%', height: `${Math.max(2, (d.xp / maxXp) * 100)}%`, borderRadius: 4, backgroundColor: d.xp ? c.accent : c.track }} />
-              </View>
-            ))}
-          </View>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-            <Text variant="micro" muted>{prog.xpByDay[0]?.date.slice(5)}</Text>
-            <Text variant="micro" muted>{`${prog.xpByDay.reduce((s2, d) => s2 + d.xp, 0).toLocaleString()} XP total`}</Text>
-            <Text variant="micro" muted>Today</Text>
-          </View>
+          <XpChart days={prog.xpByDay} />
         </Card>
       </Appear>
 
