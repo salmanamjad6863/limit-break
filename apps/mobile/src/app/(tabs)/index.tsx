@@ -17,6 +17,7 @@ import { useSession } from '@/features/session';
 import {
   exerciseName, StaleSessionCard, useStaleSession, useToday, useTraining, useTrainingProfile, useUpdateTraining, useWorkoutHistory, useWorkoutSession,
 } from '@/features/training';
+import { PlanNotice } from '@/features/paywall';
 import { estimateKcal, targetMuscles } from '@/features/training/TrainCards';
 import { bestSide, MuscleMap } from '@/features/visuals';
 import { useAnalyticsConsent } from '@/lib/analytics';
@@ -178,6 +179,7 @@ export default function HomeScreen() {
         </View>
       </Appear>
 
+      <PlanNotice />
       <ConsentCard />
       <TrainingProfileCard />
 

@@ -9,17 +9,20 @@ export function ParticleBurst({
   color,
   trigger,
   count = 42,
+  radius,
 }: {
   width: number;
   height: number;
   color: string;
   trigger: number;
   count?: number;
+  /** how far it spreads; the default runs past the box, so set it when the box isn't the whole screen */
+  radius?: number;
 }) {
   const p = useSharedValue(0);
   const cx = width / 2;
   const cy = height / 2;
-  const maxR = Math.min(width, height) * 0.55;
+  const maxR = radius ?? Math.min(width, height) * 0.55;
 
   useEffect(() => {
     p.set(0);

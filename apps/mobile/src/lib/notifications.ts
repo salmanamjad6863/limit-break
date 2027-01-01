@@ -1,4 +1,5 @@
 import { notifications as copy, renderTemplate } from '@lb/content';
+import { TRIAL_REMINDER_DAYS } from '@lb/engine';
 import * as Notifications from 'expo-notifications';
 import { Alert, Linking, Platform } from 'react-native';
 
@@ -68,6 +69,21 @@ export async function scheduleWorkoutReminders(slots: readonly { weekday: number
       trigger: { type: Notifications.SchedulableTriggerInputTypes.WEEKLY, weekday: s.weekday + 1, hour: s.hour, minute: s.minute },
     });
   }
+}
+
+const TRIAL_ID = 'trial-ending';
+/** One reminder before a free trial turns into a charge. False when it can't arrive (not allowed, or too late). */
+export async function scheduleTrialReminder(endsAt: string, price: string): Promise<boolean> {
+  if (!supported || !(await requestNotificationPermission().catch(() => false))) return false;
+  const date = new Date(new Date(endsAt).getTime() - TRIAL_REMINDER_DAYS * 86_400_000);
+  if (date.getTime() <= Date.now()) return false;
+  await Notifications.cancelScheduledNotificationAsync(TRIAL_ID).catch(() => {});
+  await Notifications.scheduleNotificationAsync({
+    identifier: TRIAL_ID,
+    content: { title: `Your free trial ends in ${TRIAL_REMINDER_DAYS} days`, body: `Unless you cancel, Awakened continues at ${price}.` },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date },
+  });
+  return true;
 }
 
 let restTurn = 0;

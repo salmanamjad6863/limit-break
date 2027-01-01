@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { MEALS, refreshNutrition, useFoodDraft, useGameDate, useNutritionActions, useNutritionDay, useNutritionSummary, useNutritionWeek } from '@/features/nutrition';
 import { ActionChip, MealCard, mondayOf, shiftDate, SummaryCard, WaterCard, WeekStrip, WeightCard } from '@/features/nutrition/NutritionCards';
+import { openPaywall, useCanSell, useFeature } from '@/features/paywall';
 import { ApiError } from '@/lib/api';
 import { useTheme } from '@/theme';
 import { Appear, Button, Card, Icon, PressableScale, Screen, SectionHeader, SkeletonBlock, SkeletonCard, SkeletonStack, Text } from '@/ui';
@@ -25,6 +26,8 @@ export default function NutritionScreen() {
   const { data: summary } = useNutritionSummary();
   const { setDay, copy } = useNutritionActions();
   const draft = useFoodDraft((s) => s.set);
+  const learns = useFeature('adaptiveTdee').enabled;
+  const canSell = useCanSell();
   const week = useNutritionWeek(mondayOf(date));
   const day = useRef(today);
   useEffect(() => {
@@ -157,10 +160,13 @@ export default function NutritionScreen() {
             <Text variant="label" color={c.mana}>System debrief</Text>
             <Text variant="callout">{summary.checkIn.message}</Text>
             <Text variant="caption" muted>
-              {summary.plan.calibrating
+              {!learns
+                ? 'Your target uses the standard formula. With Awakened it learns from your own food log and weight.'
+                : summary.plan.calibrating
                 ? `Calibrating your metabolism: ${summary.plan.validDays} of 10 logged days so far. Targets use the standard formula until then.`
                 : `Your measured expenditure: ${summary.plan.tdee.toLocaleString()} kcal/day (${Math.round(summary.plan.confidence * 100)}% confidence).`}
             </Text>
+            {!learns && canSell ? <Button size="md" variant="secondary" icon="analytics" label="See how it works" onPress={() => openPaywall('feature', 'adaptiveTdee')} /> : null}
           </Card>
         </Appear>
       ) : null}

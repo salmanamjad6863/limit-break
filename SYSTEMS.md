@@ -749,7 +749,7 @@ the app calls /me/sync-entitlements, which asks the RevenueCat REST API directly
 ```
 
 ### 7.6 Paywall placements and rules
-- **Show it:** after the Status Window reveal at the end of onboarding (soft, with "Continue free"), when a premium feature is tapped, on the level-10 celebration screen, and in Settings.
+- **Show it:** once, right after the first completed quest at the end of onboarding (soft, with "Continue free"), when a premium feature is tapped, on the level-10 celebration screen, and in Settings.
 - **Never show it** during a workout, during the Penalty Zone, or more than once per day unprompted.
 - **Trial reminder:** a notification 2 days before the trial ends. Honest, and it reduces refunds.
 - **Compliance:** a Restore Purchases button, auto-renew terms, Terms and Privacy links on the paywall, and a "Manage subscription" deep link.
