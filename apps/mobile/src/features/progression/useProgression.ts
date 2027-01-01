@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { useSession } from '@/features/session';
 import { api, unwrap } from '@/lib/api';
+import { loadFailed } from '@/lib/query';
 import { useTraining } from '@/features/training/store';
 import { useTrainingProfile } from '@/features/training/profile';
 import { useMe } from './api';
@@ -32,7 +33,7 @@ export function chainLevelsFrom(exerciseIds: Iterable<string>): Record<string, n
  * Progression for the Hunter Profile / Home. Signed in: the server's answer.
  * Demo: the same engine functions over on-device data.
  */
-export function useProgression(): { data: ProgressionResponse | undefined; isLoading: boolean } {
+export function useProgression(): { data: ProgressionResponse | undefined; isLoading: boolean; failed: boolean; refetch: () => Promise<unknown> } {
   const status = useSession((s) => s.status);
   const { data: me } = useMe();
   const profile = useTrainingProfile();
@@ -88,5 +89,7 @@ export function useProgression(): { data: ProgressionResponse | undefined; isLoa
     };
   }, [status, me, profile, tests, attempts, calLevels, history, bestE1rm, xpByDate, clock]);
 
-  return status === 'demo' ? { data: local, isLoading: false } : { data: remote.data, isLoading: remote.isLoading };
+  return status === 'demo'
+    ? { data: local, isLoading: false, failed: false, refetch: async () => undefined }
+    : { data: remote.data, isLoading: remote.isLoading, failed: loadFailed(remote), refetch: remote.refetch };
 }

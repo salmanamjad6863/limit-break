@@ -2,6 +2,7 @@ import type { MeResponse } from '@lb/contracts';
 import { useQuery } from '@tanstack/react-query';
 import { useSession } from '@/features/session';
 import { api, unwrap } from '@/lib/api';
+import { loadFailed } from '@/lib/query';
 import { progressionKeys } from './keys';
 import { UNAWAKENED, useLocalHunter } from './localHunter';
 
@@ -14,7 +15,7 @@ export function useMe() {
     queryFn: async (): Promise<MeResponse> => unwrap<MeResponse>(await api.me.$get()),
   });
   if (status === 'demo') {
-    return { data: local ?? UNAWAKENED, isLoading: false, error: null } as const;
+    return { data: local ?? UNAWAKENED, isLoading: false, error: null, failed: false, refetch: async () => undefined } as const;
   }
-  return { data: remote.data, isLoading: remote.isLoading, error: remote.error } as const;
+  return { data: remote.data, isLoading: remote.isLoading, error: remote.error, failed: loadFailed(remote), refetch: remote.refetch } as const;
 }

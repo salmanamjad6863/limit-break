@@ -8,6 +8,7 @@ import { applyLocalXp, chainLevelsFrom, progressionKeys, useLocalHunter, useMe, 
 import { useSession as useAuthSession } from '@/features/session';
 import { api, unwrap } from '@/lib/api';
 import { exerciseById } from './catalog';
+import { historyKeys } from './history';
 import { useTrainingProfile } from './profile';
 import type { ActiveSession } from './session';
 import { useTraining, type CompletedWorkout } from './store';
@@ -76,6 +77,8 @@ export function useFinishWorkout() {
         prs = res.prs;
         rewards = res.rewards;
         qc.invalidateQueries({ queryKey: progressionKeys.me() });
+        qc.invalidateQueries({ queryKey: historyKeys.all });
+        qc.invalidateQueries({ queryKey: ['quests', 'boss'] }); // sets, volume and cardio hit the weekly boss
       } else if (me?.state) {
         const next = applyLocalXp(me.state, local.newXp);
         setLocal({ ...me, state: next.state });

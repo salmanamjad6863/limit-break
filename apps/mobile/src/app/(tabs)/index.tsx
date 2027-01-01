@@ -33,12 +33,12 @@ export default function HomeScreen() {
   const myTitle = useAchievements().data?.equippedTitle ?? null;
   const sessionStatus = useSession((s) => s.status);
   const resetLocal = useLocalHunter((s) => s.reset);
-  const { data: me, isLoading, error } = useMe();
+  const { data: me, isLoading, refetch: refetchMe } = useMe();
   const { data: food } = useNutritionDay(useGameDate());
   const { data: prog } = useProgression();
   const deadline = useQuestDeadline();
-  const { data: quests } = useQuests();
-  const { data: boss } = useBoss();
+  const { data: quests, retry: refetchQuests } = useQuests();
+  const { data: boss, refetch: refetchBoss } = useBoss();
   const today = useToday();
   const profile = useTrainingProfile();
   const history = useTraining((s) => s.history);
@@ -58,7 +58,16 @@ export default function HomeScreen() {
       </SkeletonStack>
     </Screen>
   );
-  if (error || !me) return <Screen><Text color={c.danger}>{"Couldn't reach the server. Your data is safe offline."}</Text></Screen>;
+  // a failed refresh keeps showing the saved copy; this is only for a first load that never got through
+  if (!me) return (
+    <Screen>
+      <Card>
+        <Text variant="headline">Couldn’t reach the server</Text>
+        <Text variant="callout" dim>Your progress is safe. Check your connection and try again.</Text>
+        <Button variant="secondary" size="md" icon="refresh" label="Try again" onPress={() => void refetchMe()} />
+      </Card>
+    </Screen>
+  );
 
   const state = me.state;
   const hero = heroes.find((h) => h.id === me.heroId) ?? heroes[0]!;
@@ -136,7 +145,7 @@ export default function HomeScreen() {
     },
     {
       key: 'quest', icon: 'flag', color: dataColors.quest, title: 'Daily Quest', ratio: daily ? questRatioOf(daily) : 0, done: !!questDone,
-      detail: questDone ? 'Cleared' : quests?.streak.sickToday ? 'Streak frozen today' : `${slotsDone} of ${slots.length} moves · ${deadline}`,
+      detail: questDone ? 'Cleared' : quests?.streak.sickToday ? 'Streak frozen today' : daily ? `${slotsDone} of ${slots.length} moves · ${deadline}` : deadline,
       onPress: () => router.push('/quests'),
     },
     {
@@ -148,7 +157,7 @@ export default function HomeScreen() {
   ];
 
   return (
-    <Screen accent={hero.accent}>
+    <Screen accent={hero.accent} onRefresh={() => Promise.all([refetchMe(), refetchQuests(), refetchBoss()])}>
       {/* Header */}
       <Appear index={0} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <View style={{ flex: 1 }}>

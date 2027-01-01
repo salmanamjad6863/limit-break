@@ -7,6 +7,7 @@ import { achievementById, cosmeticById, cosmetics, type Cosmetic } from '@lb/con
 import type { AvatarMeResponse, CosmeticSlot } from '@lb/contracts';
 import { tierEssence, tierName } from '@lb/engine';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Alert } from 'react-native';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { useAchievements } from '@/features/achievements/api';
@@ -15,6 +16,7 @@ import { useSession } from '@/features/session/store';
 import { useTraining } from '@/features/training/store';
 import { api } from '@/lib/api';
 import { newId } from '@/lib/id';
+import { loadFailed, ONLINE_ONLY } from '@/lib/query';
 import { zustandStorage } from '@/lib/storage';
 import { unwrapCommunity } from '@/features/community/api';
 import { avatarKeys, useAvatarMe } from './api';
@@ -113,6 +115,7 @@ export function useMyLook() {
   }
 
   const equip = useMutation({
+    ...ONLINE_ONLY,
     /** id null = none */
     mutationFn: async ({ slot, id }: { slot: LookSlot; id: string | null }) => {
       if (signedIn) return unwrapCommunity<AvatarMeResponse>(await api.avatar.equip.$put({ json: { slot, cosmeticId: id } }));
@@ -120,7 +123,8 @@ export function useMyLook() {
       return null;
     },
     // the sigil changes on tap; the server confirms
-    onMutate: ({ slot, id }) => {
+    onMutate: async ({ slot, id }) => {
+      await qc.cancelQueries({ queryKey: avatarKeys.me });
       const prev = qc.getQueryData<AvatarMeResponse>(avatarKeys.me);
       if (prev) {
         qc.setQueryData<AvatarMeResponse>(avatarKeys.me, {
@@ -130,7 +134,10 @@ export function useMyLook() {
       }
       return prev;
     },
-    onError: (_e, _v, prev) => { if (prev) qc.setQueryData(avatarKeys.me, prev); },
+    onError: (_e, { slot }, prev) => {
+      if (prev) qc.setQueryData(avatarKeys.me, prev);
+      Alert.alert(`${titleCase(slot)} not changed`, 'Check your connection and try again.');
+    },
     onSuccess: (d) => {
       if (d) qc.setQueryData(avatarKeys.me, d);
       void qc.invalidateQueries({ queryKey: ['community'] });
@@ -138,6 +145,7 @@ export function useMyLook() {
   });
 
   const buy = useMutation({
+    ...ONLINE_ONLY,
     mutationFn: async (id: string) => {
       const c = cosmeticById.get(id);
       if (!c) throw new Error('unknown item');
@@ -148,11 +156,18 @@ export function useMyLook() {
       return null;
     },
     onSuccess: (d) => { if (d) qc.setQueryData(avatarKeys.me, d); },
+    onError: () => {
+      // the answer may have been lost after the purchase went through: show what the account really owns
+      void qc.invalidateQueries({ queryKey: avatarKeys.me });
+      Alert.alert('Purchase not finished', 'Check your connection and your Essence, then try again. You never pay twice for the same item.');
+    },
   });
 
   const byId = (id: string | null) => (id ? cosmeticById.get(id) ?? null : null);
   return {
     ready: signedIn ? !!remote.data : true,
+    failed: loadFailed(remote),
+    refetch: remote.refetch,
     essence,
     frame: byId(frameId),
     aura: byId(auraId),

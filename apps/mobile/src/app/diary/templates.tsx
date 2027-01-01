@@ -19,7 +19,7 @@ export default function MealTemplatesScreen() {
   const { c, spacing, radius } = useTheme();
   const today = useGameDate();
   const { data: day } = useNutritionDay(today);
-  const { data, isLoading } = useMealTemplates();
+  const { data, isLoading, isError, refetch } = useMealTemplates();
   const upsert = useUpsertMealTemplate();
   const del = useDeleteMealTemplate();
   const apply = useApplyMealTemplate();
@@ -69,7 +69,7 @@ export default function MealTemplatesScreen() {
         ) : (
           <Text variant="caption" color={c.warning}>{`Nothing logged for ${mealLabel(meal).toLowerCase()} today. Log it first, then save it here.`}</Text>
         )}
-        <TextField label="Template name" placeholder={`e.g. My usual ${mealLabel(meal).toLowerCase()}`} value={name} onChangeText={(t) => { setName(t); setSaved(false); }} />
+        <TextField label="Template name" placeholder={`e.g. My usual ${mealLabel(meal).toLowerCase()}`} value={name} maxLength={60} onChangeText={(t) => { setName(t); setSaved(false); }} />
         <Button size="md" icon="bookmark-outline" label={saved ? 'Saved' : 'Save as template'} disabled={!canSave || saved} loading={upsert.isPending}
           onPress={() => upsert.mutate(
             { id: newId(), name: name.trim(), meal, items: logs.map((l) => ({ foodId: l.food.id, grams: l.grams, servingLabel: l.servingLabel ?? null })) },
@@ -80,7 +80,13 @@ export default function MealTemplatesScreen() {
 
       <SectionHeader title="Your templates" />
       {isLoading ? <Text dim>Loading…</Text> : null}
-      {!isLoading && !(data?.templates.length) ? (
+      {isError && !data ? (
+        <Card>
+          <Text variant="callout" dim>Couldn’t load your templates.</Text>
+          <Button variant="secondary" size="md" icon="refresh" label="Try again" onPress={() => void refetch()} />
+        </Card>
+      ) : null}
+      {data && !data.templates.length ? (
         <Card>
           <Icon name="bookmark-outline" size={22} color={c.textMuted} />
           <Text variant="callout" dim>No templates yet. Save a meal you eat often, like your usual breakfast.</Text>

@@ -1,13 +1,17 @@
 import { isQuestComplete, type BossResponse, type QuestDto, type QuestProgressResponse, type Reward, type TodayQuestsResponse } from '@lb/contracts';
 import { refreshAchievements } from '@/features/achievements/api';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { gameDate } from '@lb/engine';
 import { useEffect, useMemo, useState } from 'react';
+import { Alert } from 'react-native';
 import { useCelebrations } from '@/features/celebrations';
+import { useGameDate } from '@/features/nutrition/hooks';
 import { useMe, useProgress } from '@/features/progression';
 import { useSession } from '@/features/session';
 import { useTraining } from '@/features/training/store';
 import { useTrainingProfile } from '@/features/training/profile';
 import { api, unwrap } from '@/lib/api';
+import { queryClient, retryUpTo } from '@/lib/query';
 import { syncQuestNotifications } from '@/lib/questNotifications';
 import { localBoss } from './boss';
 import { grantLocalXp, localChooseSides, localProgress, localSetSick, localToday } from './local';
@@ -16,8 +20,27 @@ import { track } from '@/lib/analytics';
 
 export const questKeys = { today: ['quests', 'today'] as const, boss: ['quests', 'boss'] as const };
 
+type ProgressVars = { quest: QuestDto; progress: Record<string, number>; /** the caller shows its own failure message */ quiet?: boolean };
+
+const progressKey = ['quests', 'progress'] as const;
+/** progress values are absolute ("8 of 10"): send them in order so quick taps never land stale */
+const progressScope = { id: 'quest-progress' };
+const sendProgress = async ({ quest, progress }: ProgressVars) =>
+  unwrap<QuestProgressResponse>(await api.quests[':id'].progress.$post({ param: { id: quest.id }, json: { progress } }));
+
+// keyed, so progress made offline is still sent if the app was closed in between (see the root layout)
+queryClient.setMutationDefaults(progressKey, { scope: progressScope, mutationFn: sendProgress });
+
+/** Mirrors the engine's displayStreak: the day counts once the daily (and an open penalty) is done. */
+function withStreak(prev: TodayQuestsResponse, next: TodayQuestsResponse): TodayQuestsResponse {
+  const counted = (t: TodayQuestsResponse) => t.daily.status === 'COMPLETED' && (!t.streak.penaltyDate || t.penalty?.status === 'COMPLETED');
+  if (counted(prev) || !counted(next)) return next;
+  const current = prev.streak.current + 1;
+  return { ...next, streak: { ...prev.streak, current, longest: Math.max(prev.streak.longest, current) } };
+}
+
 /** Today's quests + streak. Server when signed in; on-device engine in demo mode. */
-export function useQuests(): { data: TodayQuestsResponse | undefined; isLoading: boolean } {
+export function useQuests(): { data: TodayQuestsResponse | undefined; isLoading: boolean; failed: boolean; retry: () => Promise<unknown> } {
   const status = useSession((s) => s.status);
   const { data: me } = useMe();
   const profile = useTrainingProfile();
@@ -27,6 +50,7 @@ export function useQuests(): { data: TodayQuestsResponse | undefined; isLoading:
   const firstDay = useQuestLocal((s) => s.firstDay);
   const tests = useProgress((s) => s.tests);
   const [tick, setTick] = useState(0);
+  const gameDay = useGameDate();
 
   const remote = useQuery({
     queryKey: questKeys.today,
@@ -40,6 +64,16 @@ export function useQuests(): { data: TodayQuestsResponse | undefined; isLoading:
     return () => clearInterval(id);
   }, []);
 
+  // the tabs stay mounted, so an app left open overnight still holds yesterday's quests: load the new day's
+  const tz = profile.timezone || 'UTC';
+  const rolledOver = !!remote.data && gameDate(new Date(remote.dataUpdatedAt), tz) < gameDay;
+  const { refetch } = remote;
+  useEffect(() => {
+    if (!rolledOver) return;
+    void refetch({ cancelRefetch: false });
+    void queryClient.invalidateQueries({ queryKey: questKeys.boss });
+  }, [rolledOver, refetch]);
+
   const local = useMemo(() => {
     if (status !== 'demo' || !me?.onboarded) return undefined;
     void tick; // re-evaluate every minute so the 03:00 rollover is picked up
@@ -51,7 +85,8 @@ export function useQuests(): { data: TodayQuestsResponse | undefined; isLoading:
     if (local?.patch) useQuestLocal.getState().set(local.patch);
   }, [local?.patch]);
 
-  const data = status === 'demo' ? local?.response : remote.data;
+  // while the new day loads, show the skeleton instead of yesterday's ticks (offline keeps what we have)
+  const data = status === 'demo' ? local?.response : rolledOver && remote.isFetching ? undefined : remote.data;
   useEffect(() => {
     if (!data) return;
     syncQuestNotifications({
@@ -60,7 +95,7 @@ export function useQuests(): { data: TodayQuestsResponse | undefined; isLoading:
     }).catch(() => {});
   }, [data?.daily.status, data?.penalty?.status, data?.streak.current]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { data, isLoading: status === 'demo' ? false : remote.isLoading };
+  return { data, isLoading: status === 'demo' ? false : remote.isLoading, failed: status === 'signedIn' && !data && !remote.isFetching, retry: status === 'signedIn' ? refetch : async () => undefined };
 }
 
 export function useQuestActions() {
@@ -77,13 +112,11 @@ export function useQuestActions() {
   };
 
   const progress = useMutation({
-    mutationFn: async ({ quest, progress }: { quest: QuestDto; progress: Record<string, number> }): Promise<QuestProgressResponse> =>
-      status === 'signedIn'
-        ? unwrap<QuestProgressResponse>(await api.quests[':id'].progress.$post({ param: { id: quest.id }, json: { progress } }))
-        : localProgress(quest.id, progress, profile.timezone),
-    // progress values are absolute ("8 of 10"): send them in order so quick taps never land stale
-    scope: { id: 'quest-progress' },
-    retry: 2,
+    mutationKey: progressKey,
+    mutationFn: async (v: ProgressVars): Promise<QuestProgressResponse> =>
+      status === 'signedIn' ? sendProgress(v) : localProgress(v.quest.id, v.progress, profile.timezone),
+    scope: progressScope,
+    retry: retryUpTo(2),
     // the ring moves on tap; the server confirms in the background, and a failure puts it back
     onMutate: async ({ quest, progress }) => {
       if (status !== 'signedIn') return undefined;
@@ -95,13 +128,16 @@ export function useQuestActions() {
           const next = { ...q, progress: { ...q.progress, ...progress } };
           return isQuestComplete(next) && q.status === 'ACTIVE' ? { ...next, status: 'COMPLETED', completedAt: new Date().toISOString() } : next;
         };
-        qc.setQueryData<TodayQuestsResponse>(questKeys.today, {
+        qc.setQueryData<TodayQuestsResponse>(questKeys.today, withStreak(prev, {
           ...prev, daily: patch(prev.daily), penalty: prev.penalty ? patch(prev.penalty) : null, sides: prev.sides.map(patch),
-        });
+        }));
       }
       return () => qc.setQueryData(questKeys.today, prev);
     },
-    onError: (_e, _v, undo) => undo?.(),
+    onError: (_e, v, undo) => {
+      undo?.();
+      if (!v.quiet) Alert.alert('Quest progress not saved', 'Something went wrong on the way to the server. Please try again.');
+    },
     onSuccess: (r) => {
       enqueue(r.rewards as Reward[]);
       if (r.quest.status === 'COMPLETED') refreshAchievements();
@@ -110,8 +146,9 @@ export function useQuestActions() {
     onSettled: () => {
       if (status !== 'signedIn') return;
       // refetch once the last queued write lands, not after every tap
-      if (qc.isMutating({ mutationKey: undefined, predicate: (m) => m.options.scope?.id === 'quest-progress' }) > 1) return;
+      if (qc.isMutating({ mutationKey: undefined, predicate: (m) => m.options.scope?.id === progressScope.id }) > 1) return;
       qc.invalidateQueries({ queryKey: questKeys.today });
+      qc.invalidateQueries({ queryKey: questKeys.boss }); // quest days hit the boss
       qc.invalidateQueries({ queryKey: ['progression'] });
     },
   });
@@ -181,7 +218,7 @@ export function useQuestActions() {
   return { progress, chooseSides, setSick, claimBoss };
 }
 
-export function useBoss(): { data: BossResponse | undefined } {
+export function useBoss(): { data: BossResponse | undefined; refetch: () => Promise<unknown> } {
   const status = useSession((s) => s.status);
   const { data: me } = useMe();
   const profile = useTrainingProfile();
@@ -197,5 +234,5 @@ export function useBoss(): { data: BossResponse | undefined } {
     () => (status === 'demo' && me?.onboarded ? localBoss(profile, me.heroClass, history, days, claims) : undefined),
     [status, me, profile, history, days, claims],
   );
-  return { data: status === 'demo' ? local : remote.data };
+  return { data: status === 'demo' ? local : remote.data, refetch: status === 'signedIn' ? remote.refetch : async () => undefined };
 }

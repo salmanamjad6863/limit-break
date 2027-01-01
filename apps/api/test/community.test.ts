@@ -1,5 +1,6 @@
 import { CreatePostInput, Handle, SignPostMediaInput } from '@lb/contracts';
 import { describe, expect, it } from 'vitest';
+import { cardTables } from './fakeDb';
 import { localCheck, moderate } from '../src/modules/community/moderation';
 import { isMinor, permissions, trustLevel, type TrustInput } from '../src/modules/community/trust';
 
@@ -119,13 +120,16 @@ describe('photo posts', async () => {
   function fake(trust2: boolean) {
     const created: any[] = [];
     const media: any[] = [];
+    const cards = cardTables([{ userId: ME, handle: 'kaze', level: 12, rank: 'D' }]);
     const prisma: any = {
+      ...cards,
       profile: {
+        ...cards.profile,
         findUnique: async () => ({ createdAt: daysAgo(trust2 ? 20 : 4), birthDate: new Date('1995-05-05'), state: { level: trust2 ? 12 : 3, rank: 'D' } }),
       },
       publicProfile: {
         findUnique: async () => ({ userId: ME, handle: 'kaze', isPublic: true, bio: null }),
-        findMany: async () => [{ userId: ME, handle: 'kaze', profile: { heroId: null, heroClass: null, state: { level: 12, rank: 'D', str: 10, agi: 10, end: 10, vit: 10, spi: 10 } } }],
+        ...cards.publicProfile,
       },
       workoutSession: { count: async () => 10 },
       $queryRaw: async () => [{ n: 0 }],
@@ -267,12 +271,7 @@ describe('scale fixes (docs/plans/COMMUNITY_REVIEW.md)', async () => {
           return rows.slice(0, take ?? rows.length);
         },
       },
-      publicProfile: {
-        findMany: async ({ where }: any) => (where?.userId?.in ?? [ME]).includes(ME) ? [{
-          userId: ME, handle: 'kaze',
-          profile: { heroId: null, heroClass: null, state: { level: 5, rank: 'D', str: 1, agi: 1, end: 1, vit: 1, spi: 1 } },
-        }] : [],
-      },
+      ...cardTables([{ userId: ME, handle: 'kaze', rank: 'D' }]),
     };
     const ctx = { prisma, userId: ME, isGuest: false } as any;
     const page1 = await listComments(ctx, POST);
@@ -289,7 +288,7 @@ describe('scale fixes (docs/plans/COMMUNITY_REVIEW.md)', async () => {
     let rawCalls = 0;
     const prisma: any = {
       $queryRaw: async () => { rawCalls++; return [{ userId: '11111111-1111-4111-8111-111111111111', score: 42, place: 1 }]; },
-      publicProfile: { findMany: async () => [] },
+      ...cardTables([]),
     };
     const viewer = { userId: '22222222-2222-4222-8222-222222222222', ineligible: null };
     await board(prisma, viewer, 'xp', 'all', '2026-11');

@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { Avatar } from '@/features/community/Avatar';
 import { LiveHall, LiveTopHunters } from '@/features/community/Live';
-import { LiveGuild } from '@/features/social/LiveGuild';
+import { InboxButton, LiveGuild } from '@/features/social/LiveGuild';
 import { useSession } from '@/features/session';
 import { BOARDS, DEMO_LEADERS, DEMO_ME_ON_BOARD, DEMO_POSTS, type BoardId } from '@/features/community/demo';
 import { useTheme } from '@/theme';
@@ -24,7 +24,7 @@ export default function CommunityScreen() {
     title: 'Community',
     subtitle: 'Hunters worldwide, levelling up together.',
     accent: '#F5C451',
-    right: live ? undefined : <Pill icon="sparkles" label="Preview" />,
+    right: live ? <InboxButton /> : <Pill icon="sparkles" label="Preview" />,
     // pull to refresh the pane you're looking at; the feed loads more on its own near the bottom
     onRefresh: live ? () => qc.refetchQueries({ queryKey: view === 'guild' ? ['social'] : ['community'], type: 'active' }) : undefined,
   };

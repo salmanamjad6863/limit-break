@@ -4,21 +4,31 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { useUpdateIdentity } from '@/features/settings/api';
 import { useMe } from '@/features/progression';
+import type { MeResponse } from '@lb/contracts';
 import { useTheme } from '@/theme';
-import { Button, Page, PressableScale, ScreenHeader, Text } from '@/ui';
+import { Button, LoadState, Page, PressableScale, ScreenHeader, Text } from '@/ui';
 import { TextField } from '@/ui/form';
 import { HeroEmblem } from '@/ui/fx';
 
 /** Rename + pick a new sigil. Class and stats stay on this hunter. */
 export default function IdentitySettings() {
+  const { data: me, failed, refetch } = useMe();
+  if (!me) return (
+    <Page header={<ScreenHeader title="Name & sigil" />}>
+      <LoadState failed={failed} onRetry={() => void refetch()} what="your hunter" />
+    </Page>
+  );
+  return <IdentityForm me={me} />;
+}
+
+function IdentityForm({ me }: { me: MeResponse }) {
   const { c, spacing } = useTheme();
-  const { data: me } = useMe();
   const save = useUpdateIdentity();
-  const [name, setName] = useState(me?.hunterName ?? '');
-  const [heroId, setHeroId] = useState(me?.heroId ?? heroes[0]!.id);
+  const [name, setName] = useState(me.hunterName ?? '');
+  const [heroId, setHeroId] = useState(me.heroId ?? heroes[0]!.id);
   const valid = name.trim().length >= 2 && name.trim().length <= 20;
   const current = heroes.find((h) => h.id === heroId) ?? heroes[0]!;
-  const classLabel = (me?.heroClass ?? current.heroClass).toLowerCase().replace(/^\w/, (x) => x.toUpperCase());
+  const classLabel = (me.heroClass ?? current.heroClass).toLowerCase().replace(/^\w/, (x) => x.toUpperCase());
 
   return (
     <Page

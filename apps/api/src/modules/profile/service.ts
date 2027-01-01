@@ -10,11 +10,12 @@ export class ProfileError extends Error {
 }
 
 export async function getMe(prisma: PrismaClient, userId: string): Promise<MeResponse> {
-  const p = await prisma.profile.findUnique({ where: { id: userId }, include: { state: true } });
-  const s = p?.state;
-  const weight = p?.onboardedAt
-    ? await prisma.bodyMetric.findFirst({ where: { userId, weightKg: { not: null } }, orderBy: { measuredAt: 'desc' }, select: { weightKg: true } })
-    : null;
+  const [p, s, weight, bf] = await Promise.all([
+    prisma.profile.findUnique({ where: { id: userId } }),
+    prisma.hunterState.findUnique({ where: { userId } }),
+    prisma.bodyMetric.findFirst({ where: { userId, weightKg: { not: null } }, orderBy: { measuredAt: 'desc' }, select: { weightKg: true } }),
+    prisma.bodyMetric.findFirst({ where: { userId, bodyFatPct: { not: null } }, orderBy: { measuredAt: 'desc' }, select: { bodyFatPct: true } }),
+  ]);
   const profile: TrainingProfile | null =
     p?.onboardedAt && p.goal && p.experience && p.location && p.heightCm != null
       ? {
@@ -34,9 +35,6 @@ export async function getMe(prisma: PrismaClient, userId: string): Promise<MeRes
           caution: p.healthCaution,
         }
       : null;
-  const bf = p?.onboardedAt
-    ? await prisma.bodyMetric.findFirst({ where: { userId, bodyFatPct: { not: null } }, orderBy: { measuredAt: 'desc' }, select: { bodyFatPct: true } })
-    : null;
   const nutrition: NutritionProfile | null =
     p?.onboardedAt && p.birthDate && p.goal
       ? {

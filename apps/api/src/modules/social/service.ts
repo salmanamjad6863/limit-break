@@ -11,8 +11,8 @@ import type {
 } from '@lb/contracts';
 import type { PrismaClient } from '@lb/db';
 import {
-  addDays, DUEL, duelScore, duelWinner, displayStat, earnsRaidLoot, expectedWeeklyXp, gameDate, LEAGUE, leaguePlaces, pairKey,
-  nextLeagueTier, powerLevel, RAID, raidBossHp, raidCleared, raidContribution, type LeagueTier,
+  addDays, DUEL, duelScore, duelWinner, displayStat, earnsRaidLoot, expectedWeeklyXp, gameDate, GUILD_FOUNDER_RANK, LEAGUE, leaguePlaces, pairKey,
+  nextLeagueTier, powerLevel, RAID, raidBossHp, raidCleared, raidContribution, rankAtLeast, type LeagueTier,
 } from '@lb/engine';
 import { isUniqueViolation } from '../../lib/db';
 import { CommunityError, hunterCards, viewer, type CommunityCtx } from '../community/service';
@@ -453,12 +453,13 @@ async function requireGuildMember(prisma: PrismaClient, userId: string, guildId:
 
 export async function createGuild(ctx: SocialCtx, input: CreateGuildInput & { name: string; isPublic: boolean; language: string | null; timezone: string }): Promise<GuildDto> {
   const { prisma, userId } = ctx;
-  await member(ctx);
+  const v = await member(ctx);
   const dup = await prisma.guild.findUnique({ where: { id: input.id } });
   if (dup) {
     if (dup.leaderId !== userId) throw bad(409, 'guild id already used');
     return guildDto(dup, await prisma.guildMember.count({ where: { guildId: dup.id } }), 'leader');
   }
+  if (!rankAtLeast(v.rank, GUILD_FOUNDER_RANK)) throw bad(403, `reach ${GUILD_FOUNDER_RANK}-Rank to found a guild; you can join one at any rank`);
   if (await myMembership(prisma, userId)) throw bad(409, 'leave your current guild first');
   if (localCheck(input.name)) throw bad(400, 'that guild name is not available');
   if (!validTimezone(input.timezone)) throw bad(400, 'unknown timezone');
@@ -482,12 +483,16 @@ export async function createGuild(ctx: SocialCtx, input: CreateGuildInput & { na
   throw bad(409, 'could not create a guild right now, try again');
 }
 
-/** Public guilds with room, newest first. */
+/** Public guilds with room, newest first. Under-18s only use private guilds (SYSTEMS.md §5.5.3), so they get none. */
 export async function listGuilds(ctx: SocialCtx, language?: string): Promise<{ guilds: GuildDto[] }> {
-  const rows = await ctx.prisma.guild.findMany({
-    where: { isPublic: true, ...(language ? { language } : {}) },
-    orderBy: { createdAt: 'desc' }, take: 60, include: { _count: { select: { members: true } } },
-  });
+  const [me, rows] = await Promise.all([
+    ctx.prisma.profile.findUnique({ where: { id: ctx.userId }, select: { birthDate: true } }),
+    ctx.prisma.guild.findMany({
+      where: { isPublic: true, ...(language ? { language } : {}) },
+      orderBy: { createdAt: 'desc' }, take: 60, include: { _count: { select: { members: true } } },
+    }),
+  ]);
+  if (isMinor(me?.birthDate ?? null)) return { guilds: [] };
   return { guilds: rows.filter((g) => guildHasRoom(g._count.members)).slice(0, 30).map((g) => guildDto(g, g._count.members, null)) };
 }
 
@@ -611,8 +616,8 @@ async function guildReplyFor(prisma: PrismaClient, userId: string, replyToId: st
 
 export async function listGuildMessages(ctx: SocialCtx, guildId: string, before?: string): Promise<{ messages: GuildMessageDto[] }> {
   const { prisma, userId } = ctx;
-  await requireGuildMember(prisma, userId, guildId);
-  const hidden = [...(await blockedIds(prisma, userId))];
+  const [, blocks] = await Promise.all([requireGuildMember(prisma, userId, guildId), blockedIds(prisma, userId)]);
+  const hidden = [...blocks];
   const cutoff = before ? new Date(before) : undefined;
   const rows = await prisma.guildMessage.findMany({
     where: {
@@ -916,19 +921,47 @@ async function dmReplyFor(prisma: PrismaClient, userId: string, replyToId: strin
 
 const shownTo = (userId: string) => ({ OR: [{ status: 'visible' }, { senderId: userId, status: { in: ['pending', 'hidden'] } }] });
 
-type ConversationRow = { id: string; userA: string; userB: string; status: string; readAtA?: Date | null; readAtB?: Date | null };
+type ConversationRow = { id: string; userA: string; userB: string; status: string; readAtA?: Date | null; readAtB?: Date | null; lastMessageAt?: Date | null };
 
 /** Which read marker belongs to `userId`: A/B follow the pairKey ordering of userA/userB. */
 const myReadAt = (c: ConversationRow, userId: string) => (c.userA === userId ? c.readAtA : c.readAtB) ?? null;
 
-async function conversationDto(prisma: PrismaClient, userId: string, c: ConversationRow, peer: ConversationDto['peer']): Promise<ConversationDto> {
-  const readAt = myReadAt(c, userId);
-  const [last, unread] = await Promise.all([
-    prisma.message.findFirst({ where: { conversationId: c.id, ...shownTo(userId) }, orderBy: { createdAt: 'desc' } }),
+/**
+ * Inbox rows for a set of threads in two queries total (not two per thread): every thread's newest message
+ * is fetched by its stored `lastMessageAt`, and unread counts are grouped. Only a thread whose newest
+ * message I can't see (the peer's is held for review) needs its own lookup.
+ */
+async function conversationDtos(prisma: PrismaClient, userId: string, threads: { c: ConversationRow; peer: ConversationDto['peer'] }[]): Promise<ConversationDto[]> {
+  if (!threads.length) return [];
+  const dated = threads.filter((t) => t.c.lastMessageAt);
+  const [newest, unread] = await Promise.all([
+    dated.length
+      ? prisma.message.findMany({
+        where: { AND: [shownTo(userId), { OR: dated.map(({ c }) => ({ conversationId: c.id, createdAt: c.lastMessageAt! })) }] },
+        select: { conversationId: true, body: true, createdAt: true },
+      })
+      : Promise.resolve([]),
     // only the peer's visible messages count: my own and held ones never make a badge
-    prisma.message.count({ where: { conversationId: c.id, senderId: peer.userId, status: 'visible', ...(readAt ? { createdAt: { gt: readAt } } : {}) } }),
+    prisma.message.groupBy({
+      by: ['conversationId'],
+      where: {
+        status: 'visible',
+        OR: threads.map(({ c, peer }) => {
+          const readAt = myReadAt(c, userId);
+          return { conversationId: c.id, senderId: peer.userId, ...(readAt ? { createdAt: { gt: readAt } } : {}) };
+        }),
+      },
+      _count: { _all: true },
+    }),
   ]);
-  return { id: c.id, peer, status: c.status === 'request' ? 'request' : 'open', lastBody: last?.body ?? null, lastAt: last?.createdAt.toISOString() ?? null, unread };
+  const lastOf = new Map(newest.map((m) => [m.conversationId, m]));
+  const unreadOf = new Map(unread.map((u) => [u.conversationId, u._count._all]));
+  return Promise.all(threads.map(async ({ c, peer }) => {
+    const last = lastOf.get(c.id) ?? await prisma.message.findFirst({
+      where: { conversationId: c.id, ...shownTo(userId) }, orderBy: { createdAt: 'desc' }, select: { conversationId: true, body: true, createdAt: true },
+    });
+    return { id: c.id, peer, status: c.status === 'request' ? 'request' as const : 'open' as const, lastBody: last?.body ?? null, lastAt: last?.createdAt.toISOString() ?? null, unread: unreadOf.get(c.id) ?? 0 };
+  }));
 }
 
 export async function listConversations(ctx: SocialCtx): Promise<{ conversations: ConversationDto[] }> {
@@ -940,10 +973,10 @@ export async function listConversations(ctx: SocialCtx): Promise<{ conversations
   ]);
   const peerOf = (c: { userA: string; userB: string }) => (c.userA === userId ? c.userB : c.userA);
   const cards = await hunterCards(prisma, rows.map(peerOf));
-  const out = (await Promise.all(rows.map(async (c) => {
+  const out = await conversationDtos(prisma, userId, rows.flatMap((c) => {
     const peer = cards.get(peerOf(c));
-    return peer && !hidden.has(peer.userId) ? conversationDto(prisma, userId, c, peer) : null;
-  }))).filter((c): c is ConversationDto => !!c);
+    return peer && !hidden.has(peer.userId) ? [{ c, peer }] : [];
+  }));
   out.sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? ''));
   return { conversations: out };
 }
@@ -954,14 +987,14 @@ export async function openConversation(ctx: SocialCtx, peerId: string): Promise<
   const c = (await conversationWith(ctx.prisma, ctx.userId, peerId, true))!;
   const peer = (await hunterCards(ctx.prisma, [peerId])).get(peerId);
   if (!peer) throw bad(404, 'hunter not found');
-  return conversationDto(ctx.prisma, ctx.userId, c, peer);
+  return (await conversationDtos(ctx.prisma, ctx.userId, [{ c, peer }]))[0]!;
 }
 
 /** The conversation if `userId` is in it and the peer isn't blocked; 404 otherwise. */
 async function ownConversation(prisma: PrismaClient, userId: string, conversationId: string) {
-  const c = await prisma.conversation.findUnique({ where: { id: conversationId } });
+  const [c, blocks] = await Promise.all([prisma.conversation.findUnique({ where: { id: conversationId } }), blockedIds(prisma, userId)]);
   if (!c || (c.userA !== userId && c.userB !== userId)) throw bad(404, 'conversation not found');
-  if ((await blockedIds(prisma, userId)).has(c.userA === userId ? c.userB : c.userA)) throw bad(404, 'conversation not found');
+  if (blocks.has(c.userA === userId ? c.userB : c.userA)) throw bad(404, 'conversation not found');
   return c;
 }
 
@@ -980,17 +1013,22 @@ export async function markConversationRead(ctx: SocialCtx, conversationId: strin
 export async function listMessages(ctx: SocialCtx, conversationId: string, before?: string, now = new Date()): Promise<{ messages: MessageDto[] }> {
   const { prisma, userId } = ctx;
   const c = await ownConversation(prisma, userId, conversationId);
-  // only opening the newest page counts as reading; scrolling back through history writes nothing
-  if (!before) await markRead(prisma, userId, c, now);
   const cutoff = before ? new Date(before) : undefined;
   const rows = await prisma.message.findMany({
     where: { conversationId, ...shownTo(userId), ...(cutoff && !Number.isNaN(cutoff.getTime()) ? { createdAt: { lt: cutoff } } : {}) },
     orderBy: { createdAt: 'desc' }, take: 50,
     include: { replyTo: { select: { ...REPLY_SELECT, senderId: true } } },
   }) as MessageRow[];
+  // only the newest page counts as reading, and only when it holds something new: an open thread that
+  // re-checks for messages writes nothing
+  const readAt = myReadAt(c, userId);
+  const unread = !before && rows.some((m) => m.senderId !== userId && (!readAt || m.createdAt > readAt));
   const quoted = rows.flatMap((m) => (m.replyToId ? dmTarget(m.replyTo) ?? [] : []));
   // the peer isn't blocked (ownConversation checked), so only handles are needed: one batch for every quoted sender
-  const cards = quoted.length ? await hunterCards(prisma, quoted.map((t) => t.authorId)) : new Map<string, Card>();
+  const [cards] = await Promise.all([
+    quoted.length ? hunterCards(prisma, quoted.map((t) => t.authorId)) : new Map<string, Card>(),
+    unread ? markRead(prisma, userId, c, now) : undefined,
+  ]);
   const blocked = new Set<string>();
   return { messages: rows.reverse().map((m) => toMessage(m, userId, m.replyToId ? replyPreview(dmTarget(m.replyTo), userId, blocked, cards) : null)) };
 }

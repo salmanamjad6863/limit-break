@@ -2,10 +2,10 @@ import { heroes, type Cosmetic } from '@lb/content';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
-import { HunterSigil, ProfilePicture, useMyLook, useProfilePhoto, type LookItem } from '@/features/avatar';
+import { HunterSigil, ProfilePicture, useCommunityPhoto, useMyLook, useProfilePhoto, type LookItem } from '@/features/avatar';
 import { useMe } from '@/features/progression';
 import { useTheme } from '@/theme';
-import { Bar, Button, Icon, Page, Pill, PressableScale, ScreenHeader, Text } from '@/ui';
+import { Bar, Button, Icon, LoadState, Page, Pill, PressableScale, ScreenHeader, Text } from '@/ui';
 import { Segmented } from '@/ui/form';
 import { FrameRing, type FrameStyle } from '@/ui/fx';
 
@@ -32,14 +32,16 @@ export default function StyleScreen() {
   const list = look.items
     .filter((x) => x.item.slot === slot)
     .sort((a, b) => Number(b.owned) - Number(a.owned) || ORDER.indexOf(a.item.rarity) - ORDER.indexOf(b.item.rarity));
-  const photo = useProfilePhoto((s) => s.photo);
+  const localPhoto = useProfilePhoto((s) => s.photo);
+  const communityPhoto = useCommunityPhoto();
+  const photo = localPhoto ?? communityPhoto.url;
   const noneSelected = selected === NONE;
   const sel = look.items.find((x) => x.item.id === selected && x.item.slot === slot) ?? null;
   const current = slot === 'frame' ? look.frame : look.aura;
   const previewFrame = slot === 'frame' ? (noneSelected ? null : sel ? sel.item : look.frame) : look.frame;
   const previewAura = slot === 'aura' ? (noneSelected ? null : sel ? sel.item : look.aura) : look.aura;
 
-  if (!look.ready) return <Page header={<ScreenHeader title="Style" />}><Text dim>Loading…</Text></Page>;
+  if (!look.ready) return <Page header={<ScreenHeader title="Style" />}><LoadState failed={look.failed} onRetry={() => void look.refetch()} what="your frames and auras" /></Page>;
 
   const action = (() => {
     if (noneSelected) {
@@ -68,7 +70,7 @@ export default function StyleScreen() {
         <Text variant="headline">{noneSelected ? `No ${slot}` : sel ? sel.item.name : (slot === 'frame' ? look.frame?.name ?? 'No frame' : look.aura?.name ?? 'No aura')}</Text>
         <Text variant="caption" muted>{slot === 'frame' ? 'Frames go around your profile picture.' : 'Auras glow around your hunter sigil.'}</Text>
         {sel ? <Text variant="caption" color={RARITY[sel.item.rarity].color}>{`${RARITY[sel.item.rarity].label} ${slot}`}</Text> : null}
-        <Pill icon="diamond-outline" label={`${look.essence} Essence`} color={c.mana} />
+        <View><Pill icon="diamond-outline" label={`${look.essence} Essence`} color={c.mana} /></View>
         <Text variant="caption" muted style={{ textAlign: 'center' }}>Essence comes from workouts and achievements. It buys looks only, never XP or stats.</Text>
       </View>
 

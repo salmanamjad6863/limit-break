@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { Linking, Platform } from 'react-native';
 import { AccountSection } from '@/features/account/AccountSection';
 import { useMe } from '@/features/progression';
-import { useSession } from '@/features/session';
+import { useCommunityMe } from '@/features/community/api';
 import { useToday, useTrainingProfile } from '@/features/training';
 import { env } from '@/lib/env';
 import { useTheme } from '@/theme';
@@ -20,7 +20,7 @@ function formatDays(days: number[]) {
 export default function SettingsHome() {
   const { c } = useTheme();
   const { data: me } = useMe();
-  const session = useSession();
+  const handle = useCommunityMe().data?.handle;
   const today = useToday();
   const profile = useTrainingProfile();
   const hero = heroes.find((h) => h.id === me?.heroId) ?? heroes[0];
@@ -28,9 +28,6 @@ export default function SettingsHome() {
   const time = profile.workoutTime ? `Reminders ${profile.workoutTime}` : 'No workout reminder';
   const quest = me?.notificationsOptIn === false ? 'Daily Quest off' : me?.questTime ? `Daily Quest ${me.questTime}` : 'Daily Quest';
   const plan = 'Free';
-  const accountValue = session.status === 'signedIn' && session.isGuest
-    ? 'Guest — save your progress'
-    : session.email ?? (session.status === 'demo' ? 'Demo on this device' : null);
 
   return (
     <Page header={<ScreenHeader title="Settings" />}>
@@ -46,8 +43,8 @@ export default function SettingsHome() {
         />
         <SettingsRow
           icon="at-outline"
-          label="Community handle"
-          value="How you appear on the feed"
+          label="Community profile"
+          value={handle ? `@${handle}` : 'Handle, bio and who can see you'}
           onPress={() => router.push('/community/handle')}
         />
         <SettingsRow
@@ -117,7 +114,6 @@ export default function SettingsHome() {
 
       <SectionHeader title="Privacy & account" />
       <AccountSection />
-      {accountValue ? <Text variant="caption" muted>{accountValue}</Text> : null}
 
       <SectionHeader title="About" />
       <Card padded={false}>

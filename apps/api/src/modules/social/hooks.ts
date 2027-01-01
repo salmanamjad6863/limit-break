@@ -79,36 +79,39 @@ export async function onDailyQuestComplete(prisma: PrismaClient, userId: string,
 export async function onWeeklyXp(prisma: PrismaClient, userId: string, localDate: string, amount: number): Promise<void> {
   if (amount <= 0 || !hasSocialTables(prisma)) return;
   try {
-    const profile = await prisma.profile.findUnique({ where: { id: userId }, select: { timezone: true } });
-    const tz = profile?.timezone ?? 'UTC';
     const week = mondayOf(localDate);
-
-    const duels = await prisma.duel.findMany({
-      where: { status: 'active', OR: [{ challengerId: userId }, { opponentId: userId }] },
-    });
-    for (const d of duels) {
-      const { from, to } = duelDays(d.startsAt, tz);
-      if (localDate < from || localDate > to) continue;
-      await prisma.duel.update({
-        where: { id: d.id },
-        data: d.challengerId === userId ? { challengerXp: { increment: amount } } : { opponentXp: { increment: amount } },
-      });
-    }
-
-    const membership = await prisma.guildMember.findUnique({ where: { userId } });
-    if (membership) {
-      const raid = await prisma.raid.findUnique({ where: { guildId_weekStart: { guildId: membership.guildId, weekStart: week } } });
-      if (raid) {
-        const part = await prisma.raidContribution.findUnique({ where: { raidId_userId: { raidId: raid.id, userId } } });
-        if (part) {
-          await prisma.raidContribution.update({ where: { raidId_userId: { raidId: raid.id, userId } }, data: { xp: { increment: amount } } });
-          await prisma.raid.update({ where: { id: raid.id }, data: { damageTotal: { increment: amount } } });
-        }
-      }
-    }
-
-    await prisma.leagueMember.updateMany({ where: { userId, group: { weekStart: week } }, data: { xp: { increment: amount } } });
+    await Promise.all([
+      bumpDuels(prisma, userId, localDate, amount),
+      bumpRaid(prisma, userId, week, amount),
+      prisma.leagueMember.updateMany({ where: { userId, group: { weekStart: week } }, data: { xp: { increment: amount } } }),
+    ]);
   } catch (e) {
     console.error('weekly xp update failed', e);
   }
+}
+
+async function bumpDuels(prisma: PrismaClient, userId: string, localDate: string, amount: number) {
+  const [profile, duels] = await Promise.all([
+    prisma.profile.findUnique({ where: { id: userId }, select: { timezone: true } }),
+    prisma.duel.findMany({ where: { status: 'active', OR: [{ challengerId: userId }, { opponentId: userId }] } }),
+  ]);
+  for (const d of duels) {
+    const { from, to } = duelDays(d.startsAt, profile?.timezone ?? 'UTC');
+    if (localDate < from || localDate > to) continue;
+    await prisma.duel.update({
+      where: { id: d.id },
+      data: d.challengerId === userId ? { challengerXp: { increment: amount } } : { opponentXp: { increment: amount } },
+    });
+  }
+}
+
+async function bumpRaid(prisma: PrismaClient, userId: string, week: string, amount: number) {
+  const membership = await prisma.guildMember.findUnique({ where: { userId } });
+  if (!membership) return;
+  const raid = await prisma.raid.findUnique({ where: { guildId_weekStart: { guildId: membership.guildId, weekStart: week } } });
+  if (!raid) return;
+  const key = { raidId_userId: { raidId: raid.id, userId } };
+  if (!(await prisma.raidContribution.findUnique({ where: key }))) return;
+  await prisma.raidContribution.update({ where: key, data: { xp: { increment: amount } } });
+  await prisma.raid.update({ where: { id: raid.id }, data: { damageTotal: { increment: amount } } });
 }

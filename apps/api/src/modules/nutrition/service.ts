@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { curatedFoodById, curatedFoods, FDC_GENERIC, normalizeFdcSearch, normalizeOffProduct, offProductUrl, OFF_USER_AGENT } from '@lb/content';
 import type {
   CopyInput, DayFlagsInput, FoodDto, FoodLogDto, FoodLogInput, FoodLogPatch, Meal, NutritionDayResponse, NutritionPlanDto,
-  NutritionSettings, NutritionSummaryResponse, Totals, WeighInInput,
+  NutritionSettings, NutritionSummaryResponse, NutritionWeekResponse, Totals, WeighInInput,
 } from '@lb/contracts';
 import type { PrismaClient } from '@lb/db';
 import {
@@ -24,12 +24,11 @@ const DAY = 86_400_000;
 const shift = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
-async function loadProfile(prisma: PrismaClient, userId: string) {
-  const p = await prisma.profile.findUnique({ where: { id: userId } });
+function requireProfile<T extends { onboardedAt: Date | null; birthDate: Date | null; goal: string | null; heightCm: number | null }>(p: T | null): T {
   if (!p?.onboardedAt || !p.birthDate || !p.goal || p.heightCm == null) throw new NutritionError(409, 'finish onboarding first');
   return p;
 }
-type Profile = Awaited<ReturnType<typeof loadProfile>>;
+type Profile = NonNullable<Awaited<ReturnType<PrismaClient['profile']['findUnique']>>>;
 
 function settingsOf(p: Profile, bodyFatPct: number | null): NutritionSettings {
   return {
@@ -63,9 +62,8 @@ const totalsOf = (logs: readonly { food: FoodDto; grams: number }[]): Totals => 
 };
 
 /** Hours trained on a game day (water target +0.5 L/h, §2.5). */
-async function trainingHoursOn(prisma: PrismaClient, userId: string, localDate: string) {
-  const rows = await prisma.workoutSession.findMany({ where: { userId, localDate }, select: { kind: true, startedAt: true, finishedAt: true, cardioMinutes: true } });
-  const minutes = rows.reduce(
+function trainingHours(rows: readonly { localDate: string; kind: string; startedAt: Date; finishedAt: Date | null; cardioMinutes: number }[], localDate: string) {
+  const minutes = rows.filter((r) => r.localDate === localDate).reduce(
     (m, r) => m + (r.kind === 'manual' ? r.cardioMinutes : r.finishedAt ? Math.min(360, (r.finishedAt.getTime() - r.startedAt.getTime()) / 60000) : 0),
     0,
   );
@@ -81,17 +79,30 @@ export function uuidFrom(key: string) {
   return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`;
 }
 
-/** Everything the planner needs, loaded once. */
-async function context(prisma: PrismaClient, userId: string) {
-  const p = await loadProfile(prisma, userId);
+/**
+ * Everything the planner needs, loaded once and in parallel. Game dates need the hunter's timezone, which
+ * arrives with the same batch; they are never more than a day from the UTC date, so load a day extra and trim.
+ * `days` = the diary days being asked for (today when omitted), for their training hours.
+ */
+async function context(prisma: PrismaClient, userId: string, days?: { from: string; to: string }) {
+  const utc = new Date().toISOString().slice(0, 10);
+  const since = { gte: shift(utc, -181) };
+  const [profileRow, allMetrics, allLogs, allFlags, latest, sessions] = await Promise.all([
+    prisma.profile.findUnique({ where: { id: userId } }),
+    prisma.bodyMetric.findMany({ where: { userId, localDate: since }, orderBy: { measuredAt: 'asc' } }),
+    prisma.foodLog.findMany({ where: { userId, localDate: since }, include: { food: true } }),
+    prisma.nutritionDay.findMany({ where: { userId, localDate: since } }),
+    prisma.nutritionTarget.findFirst({ where: { userId }, orderBy: { effectiveFrom: 'desc' } }),
+    prisma.workoutSession.findMany({
+      where: { userId, localDate: { gte: days?.from ?? shift(utc, -1), lte: days?.to ?? shift(utc, 1) } },
+      select: { localDate: true, kind: true, startedAt: true, finishedAt: true, cardioMinutes: true },
+    }),
+  ]);
+  const p = requireProfile(profileRow);
   const today = gameDate(new Date(), p.timezone);
   const from = shift(today, -180);
-  const [metrics, logs, flags, latest] = await Promise.all([
-    prisma.bodyMetric.findMany({ where: { userId, localDate: { gte: from } }, orderBy: { measuredAt: 'asc' } }),
-    prisma.foodLog.findMany({ where: { userId, localDate: { gte: from } }, include: { food: true } }),
-    prisma.nutritionDay.findMany({ where: { userId, localDate: { gte: from } } }),
-    prisma.nutritionTarget.findFirst({ where: { userId }, orderBy: { effectiveFrom: 'desc' } }),
-  ]);
+  const recent = <T extends { localDate: string }>(rows: T[]) => rows.filter((r) => r.localDate >= from);
+  const [metrics, logs, flags] = [recent(allMetrics), recent(allLogs), recent(allFlags)];
   const weighIns: (WeighIn & { id: string })[] = metrics.filter((m) => m.weightKg != null).map((m) => ({ id: m.id, date: m.localDate, kg: m.weightKg! }));
   const bodyFatPct = [...metrics].reverse().find((m) => m.bodyFatPct != null)?.bodyFatPct ?? null;
   const byDay = new Map<string, { kcal: number; meals: Set<string> }>();
@@ -112,17 +123,17 @@ async function context(prisma: PrismaClient, userId: string) {
     fatPreference: settings.fatPreference,
     weeklySessions: Array.from({ length: p.daysPerWeek ?? 3 }, () => ({ kind: 'strength' as const, minutes: p.sessionMinutes ?? 45 })),
   };
-  return { p, today, weighIns, intake, settings, profile, latest, logs, flags };
+  return { p, today, weighIns, intake, settings, profile, latest, logs, flags, sessions };
 }
 
 /** Weekly-stable targets; stores a new NutritionTarget when the week (or the goal) changes. */
 /** `adaptive` = premium feature `adaptiveTdee`: without it, targets use the standard formula (no intake learning). */
-async function planFor(prisma: PrismaClient, userId: string, c: Awaited<ReturnType<typeof context>>, adaptive = true, trainingHoursToday = 0): Promise<NutritionPlanDto> {
+async function planFor(prisma: PrismaClient, userId: string, c: Awaited<ReturnType<typeof context>>, adaptive = true, trainingHoursToday = 0, store = true): Promise<NutritionPlanDto> {
   const latest: StoredTarget | null = c.latest
     ? { effectiveFrom: c.latest.effectiveFrom, kcal: c.latest.kcal, proteinG: c.latest.proteinG, fatG: c.latest.fatG, carbsG: c.latest.carbsG, fiberG: c.latest.fiberG, goal: c.latest.goal as StoredTarget['goal'], ratePerWeek: c.latest.ratePerWeek }
     : null;
   const r = weeklyTargets({ profile: c.profile, weighIns: c.weighIns, intake: adaptive ? c.intake : [], today: c.today, latest, override: { proteinG: c.settings.proteinOverrideG, fatG: c.settings.fatOverrideG }, trainingHoursToday });
-  if (r.store) {
+  if (r.store && store) {
     const m = r.plan.macros;
     await prisma.nutritionTarget.create({
       data: { userId, effectiveFrom: c.today, kcal: r.plan.target.kcal, proteinG: m.proteinG, fatG: m.fatG, carbsG: m.carbsG, fiberG: m.fiberG, goal: c.settings.goal, ratePerWeek: c.settings.ratePerWeek },
@@ -137,26 +148,41 @@ async function planFor(prisma: PrismaClient, userId: string, c: Awaited<ReturnTy
   };
 }
 
-export async function getDay(prisma: PrismaClient, userId: string, date?: string, adaptive = true): Promise<NutritionDayResponse> {
-  const c = await context(prisma, userId);
-  const day = date ?? c.today;
+type Context = Awaited<ReturnType<typeof context>>;
+
+function dayResponse(c: Context, day: string, plan: NutritionPlanDto): NutritionDayResponse {
   const logs: FoodLogDto[] = c.logs
     .filter((l) => l.localDate === day)
     .sort((a, b) => a.loggedAt.getTime() - b.loggedAt.getTime())
     .map((l) => ({ id: l.id, food: foodOf(l.food), grams: l.grams, meal: l.meal as Meal, servingLabel: l.servingLabel, localDate: l.localDate, loggedAt: l.loggedAt.toISOString() }));
   const flags = c.flags.find((f) => f.localDate === day);
-  const plan = await planFor(prisma, userId, c, adaptive, await trainingHoursOn(prisma, userId, day));
   return {
     date: day, logs, waterMl: flags?.waterMl ?? 0, markedComplete: flags?.markedComplete ?? false, lowDayConfirm: flags?.lowDayConfirm ?? false,
     totals: totalsOf(logs), plan, settings: c.settings,
   };
 }
 
+export async function getDay(prisma: PrismaClient, userId: string, date?: string, adaptive = true): Promise<NutritionDayResponse> {
+  const c = await context(prisma, userId, date ? { from: date, to: date } : undefined);
+  const day = date ?? c.today;
+  return dayResponse(c, day, await planFor(prisma, userId, c, adaptive, trainingHours(c.sessions, day)));
+}
+
+/** The week strip: 7 days from `from`, stopping at today. Same answer as 7 × getDay for one load. */
+export async function getWeek(prisma: PrismaClient, userId: string, from: string, adaptive = true): Promise<NutritionWeekResponse> {
+  const c = await context(prisma, userId, { from, to: shift(from, 6) });
+  const days: NutritionDayResponse[] = [];
+  for (const day of Array.from({ length: 7 }, (_, i) => shift(from, i)).filter((d) => d <= c.today)) {
+    // a new week's target is stored by the day and summary reads, never here
+    days.push(dayResponse(c, day, await planFor(prisma, userId, c, adaptive, trainingHours(c.sessions, day), false)));
+  }
+  return { days };
+}
+
 /** Curated foods come from content (trusted); OFF foods are shared; custom/quick foods stay private. */
 export async function upsertFood(prisma: PrismaClient, userId: string, f: FoodDto) {
   const curated = curatedFoodById.get(f.id);
   const src = curated ?? f;
-  if (!curated && f.source !== 'off' && f.source !== 'custom' && f.source !== 'quick') throw new NutritionError(400, 'unknown curated food');
   const existing = await prisma.food.findUnique({ where: { id: src.id } });
   if (existing) {
     if (existing.ownerId && existing.ownerId !== userId) throw new NutritionError(403, 'not your food');
@@ -172,6 +198,8 @@ export async function upsertFood(prisma: PrismaClient, userId: string, f: FoodDt
     }
     return;
   }
+  // USDA foods were stored by the search that offered them (handled above); anything else unknown isn't trusted
+  if (!curated && f.source !== 'off' && f.source !== 'custom' && f.source !== 'quick') throw new NutritionError(400, 'unknown curated food');
   await prisma.food.create({
     data: {
       id: src.id, source: src.source, name: src.name, brand: src.brand ?? null, barcode: src.barcode ?? null,
@@ -354,7 +382,7 @@ export async function setDayFlags(prisma: PrismaClient, userId: string, input: D
 
 export async function getSummary(prisma: PrismaClient, userId: string, adaptive = true): Promise<NutritionSummaryResponse> {
   const c = await context(prisma, userId);
-  const plan = await planFor(prisma, userId, c, adaptive, await trainingHoursOn(prisma, userId, c.today));
+  const plan = await planFor(prisma, userId, c, adaptive, trainingHours(c.sessions, c.today));
   const trend = computeTrend(c.weighIns);
   const ids = new Map(c.weighIns.map((w) => [w.date, w.id]));
   const age = ageOn(c.profile.birthDate, c.today);

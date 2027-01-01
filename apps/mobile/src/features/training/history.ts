@@ -4,7 +4,7 @@
  */
 import type { EditWorkoutResponse, LoggedSetInput, ManualWorkoutInput, WorkoutDetailDto, WorkoutListResponse, WorkoutSummaryDto } from '@lb/contracts';
 import { computeWorkoutRewards, gameDate, levelFromXp, rpeZone, type FinishedSet } from '@lb/engine';
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { skipToken, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { applyLocalXp, progressionKeys, useLocalHunter } from '@/features/progression';
 import { useSession } from '@/features/session';
@@ -17,6 +17,9 @@ import { useTraining, type CompletedSet, type CompletedWorkout } from './store';
 import { track } from '@/lib/analytics';
 
 export const historyKeys = { all: ['workouts'] as const, list: ['workouts', 'list'] as const, detail: (id: string) => ['workouts', 'detail', id] as const };
+/** whether the server has sessions older than the cached list (outside historyKeys, so refreshes never clear it) */
+const olderKey = ['workouts-older'] as const;
+const fetchPage = async (before?: string) => unwrap<WorkoutListResponse>(await api.workouts.$get({ query: before ? { before } : {} }));
 export const EDIT_WINDOW_DAYS = 7;
 const shift = (iso: string, d: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + d * 86_400_000).toISOString().slice(0, 10);
 
@@ -32,19 +35,52 @@ const toDetail = (h: CompletedWorkout): WorkoutDetailDto => ({
   })),
 });
 
-export function useWorkoutHistory(): { workouts: WorkoutSummaryDto[]; isLoading: boolean } {
+export function useWorkoutHistory() {
   const status = useSession((s) => s.status);
+  const signedIn = status === 'signedIn';
+  const qc = useQueryClient();
   const history = useTraining((s) => s.history);
   const remote = useQuery({
     queryKey: historyKeys.list,
-    enabled: status === 'signedIn',
-    queryFn: async () => (await unwrap<WorkoutListResponse>(await api.workouts.$get({ query: {} }))).workouts,
+    enabled: signedIn,
+    queryFn: async () => {
+      const page = await fetchPage();
+      // a refresh brings the newest page; older pages already loaded stay below it
+      const last = page.workouts.at(-1)?.date;
+      const older = page.more && last ? (qc.getQueryData<WorkoutSummaryDto[]>(historyKeys.list) ?? []).filter((w) => w.date < last) : [];
+      if (!older.length) qc.setQueryData(olderKey, !!page.more);
+      return [...page.workouts, ...older];
+    },
+  });
+  const { data: hasOlder = false } = useQuery<boolean>({ queryKey: olderKey, queryFn: skipToken });
+  const older = useMutation({
+    mutationFn: async () => {
+      const last = qc.getQueryData<WorkoutSummaryDto[]>(historyKeys.list)?.at(-1)?.date;
+      if (!last) return;
+      const page = await fetchPage(last);
+      qc.setQueryData<WorkoutSummaryDto[]>(historyKeys.list, (cur = []) => {
+        const have = new Set(cur.map((w) => w.id));
+        return [...cur, ...page.workouts.filter((w) => !have.has(w.id))];
+      });
+      qc.setQueryData(olderKey, !!page.more);
+    },
+    retry: 1,
   });
   const local = useMemo(() => history.map(toSummary), [history]);
-  return status === 'signedIn' ? { workouts: remote.data ?? [], isLoading: remote.isLoading } : { workouts: local, isLoading: false };
+  return {
+    workouts: signedIn ? remote.data ?? [] : local,
+    isLoading: signedIn && remote.isLoading,
+    /** nothing to show because it couldn't load (not because there are no workouts) */
+    failed: signedIn && remote.isError && !remote.data,
+    retry: () => void remote.refetch(),
+    hasOlder: signedIn && hasOlder,
+    loadOlder: () => older.mutate(),
+    loadingOlder: older.isPending,
+    olderFailed: older.isError,
+  };
 }
 
-export function useWorkoutDetail(id: string): { data: WorkoutDetailDto | undefined; isLoading: boolean; placeholder: boolean } {
+export function useWorkoutDetail(id: string): { data: WorkoutDetailDto | undefined; isLoading: boolean; placeholder: boolean; failed: boolean; retry: () => void } {
   const status = useSession((s) => s.status);
   const qc = useQueryClient();
   const h = useTraining((s) => s.history.find((x) => x.id === id));
@@ -60,8 +96,8 @@ export function useWorkoutDetail(id: string): { data: WorkoutDetailDto | undefin
   });
   const local = useMemo(() => (h ? toDetail(h) : undefined), [h]);
   return status === 'signedIn'
-    ? { data: remote.data, isLoading: remote.isLoading, placeholder: remote.isPlaceholderData }
-    : { data: local, isLoading: false, placeholder: false };
+    ? { data: remote.data, isLoading: remote.isLoading, placeholder: remote.isPlaceholderData, failed: remote.isError, retry: () => void remote.refetch() }
+    : { data: local, isLoading: false, placeholder: false, failed: false, retry: () => {} };
 }
 
 /** True while a workout may still be edited or deleted. */

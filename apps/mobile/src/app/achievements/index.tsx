@@ -4,8 +4,9 @@ import { router } from 'expo-router';
 import { memo, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { badgeIcon, badgeView, CATEGORY_LABEL, CATEGORY_SCENE, TIER_LABEL, tierCounts, TierPips, useAchievements } from '@/features/achievements';
+import { loadFailed } from '@/lib/query';
 import { useTheme } from '@/theme';
-import { Appear, Bar, Card, Icon, Page, PageList, PressableScale, ScreenHeader, Text } from '@/ui';
+import { Appear, Bar, Card, Icon, LoadState, Page, PageList, PressableScale, ScreenHeader, Text } from '@/ui';
 import { AchievementBadge, Ring, TIER_METAL } from '@/ui/fx';
 
 type Filter = 'all' | AchievementDef['category'];
@@ -14,7 +15,8 @@ const FILTERS: Filter[] = ['all', 'training', 'consistency', 'progression', 'nut
 /** Trophy case: every badge, its tier and progress, plus the title you wear. */
 export default function TrophyCase() {
   const { c, spacing, radius } = useTheme();
-  const { data } = useAchievements();
+  const query = useAchievements();
+  const { data } = query;
   const [filter, setFilter] = useState<Filter>('all');
 
   const progress = data?.progress;
@@ -33,7 +35,7 @@ export default function TrophyCase() {
     [progress, filter],
   );
 
-  if (!data || !summary) return <Page header={<ScreenHeader title="Achievements" />}><Text dim>Loading…</Text></Page>;
+  if (!data || !summary) return <Page header={<ScreenHeader title="Achievements" />}><LoadState failed={loadFailed(query)} onRetry={() => void query.refetch()} what="your achievements" /></Page>;
   const { earned, total, byTier, unlocked } = summary;
 
   return (

@@ -12,7 +12,7 @@ const UNIT: Record<QuestSlotDto['unit'], string> = { reps: 'reps', sec: 's', min
 
 /**
  * One quest slot (docs/plans/HOME_QUESTS_REDESIGN.md §4): progress ring around the move's thumbnail,
- * name, `x / target`, and two controls: +5 (or a hold timer) and ✓ to finish.
+ * name, `x / target`, and two controls: +5 (or a hold timer) and ✓ to finish. A finished move can be undone until the quest is cleared.
  */
 export function SlotRow({
   slot,
@@ -77,7 +77,9 @@ export function SlotRow({
           {complete ? 'Done' : `${Math.min(shown, slot.target * 3)} / ${slot.target} ${UNIT[slot.unit]}`}
         </Text>
       </View>
-      {!complete && !locked ? (
+      {complete && !locked ? (
+        <Ctl label="Undo" onPress={() => onSet(0)} accessibilityLabel={`Undo ${name}`} />
+      ) : !complete && !locked ? (
         <View style={{ flexDirection: 'row', gap: 6 }}>
           {slot.unit === 'sec' ? (
             <Ctl icon={running ? 'stop' : 'play'} label={running ? `${elapsed}s` : 'Hold'} onPress={toggleTimer} active={running} color={color} />

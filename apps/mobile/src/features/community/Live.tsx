@@ -71,7 +71,7 @@ export function LiveHall({ screen, top }: { screen: ScreenChrome; top?: ReactNod
           <Appear index={2}>
             <PressableScale haptic="tap" disabled={!canPost} onPress={() => router.push('/community/compose')} accessibilityRole="button" accessibilityLabel="Share your progress"
               style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[3], padding: spacing[3], borderRadius: radius.lg, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, opacity: canPost ? 1 : 0.7 }}>
-              <Avatar handle={me.data.handle} color={c.accent} size={36} />
+              <Avatar handle={me.data.handle} color={c.accent} photoUrl={me.data.photo.url} size={36} />
               <Text variant="callout" muted style={{ flex: 1 }}>{canPost ? 'Share your progress…' : me.data.nextUnlock ?? 'Posting isn’t available yet'}</Text>
               <Icon name="barbell-outline" size={20} />
             </PressableScale>
@@ -144,10 +144,10 @@ export function LiveTopHunters() {
   const [division, setDivision] = useState<Division>('all');
   const q = useBoard(board, division);
   const meta = BOARDS.find((b) => b.id === board)!;
-  type ViewRow = { place: number; handle: string; color: string; rank: Rank; score: number };
+  type ViewRow = { place: number; handle: string; color: string; rank: Rank; score: number; photoUrl: string | null };
   const view: { rows: ViewRow[]; me: { place: number; score: number } | null } | null = q.data
     ? {
-      rows: q.data.rows.map((r) => ({ place: r.place, handle: r.hunter.handle, color: heroColor(r.hunter), rank: r.hunter.rank as Rank, score: r.score })),
+      rows: q.data.rows.map((r) => ({ place: r.place, handle: r.hunter.handle, color: heroColor(r.hunter), rank: r.hunter.rank as Rank, score: r.score, photoUrl: r.hunter.photoUrl })),
       me: q.data.me ? { place: q.data.me.place, score: q.data.me.score } : null,
     }
     : null;
@@ -195,7 +195,7 @@ export function LiveTopHunters() {
                 accessibilityRole="button" accessibilityLabel={`${r.place}. @${r.handle}, ${fmt(r.score)}`}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[3], paddingHorizontal: spacing[4], paddingVertical: spacing[3], borderTopWidth: i ? 1 : 0, borderColor: c.border }}>
                 <Text variant="callout" color={c.textMuted} style={{ width: 28 }}>{r.place}</Text>
-                <Avatar handle={r.handle} color={r.color} rank={r.rank} size={34} />
+                <Avatar handle={r.handle} color={r.color} rank={r.rank} photoUrl={r.photoUrl} size={34} />
                 <Text variant="callout" style={{ flex: 1 }} numberOfLines={1}>{`@${r.handle}`}</Text>
                 <Text variant="callout">{fmt(r.score)}</Text>
               </PressableScale>
@@ -268,7 +268,7 @@ const MEDAL = { 1: '#F5C451', 2: '#C0C7D1', 3: '#D9925B' } as const;
 
 /** Top 3 on steps: 2nd, 1st, 3rd, with medal colours; the winner gets a trophy and a bigger avatar. */
 function Podium({ rows, fmt, onOpen }: {
-  rows: { place: number; handle: string; color: string; rank: Rank; score: number }[];
+  rows: { place: number; handle: string; color: string; rank: Rank; score: number; photoUrl?: string | null }[];
   fmt: (v: number) => string;
   onOpen?: (handle: string) => void;
 }) {
@@ -285,7 +285,7 @@ function Podium({ rows, fmt, onOpen }: {
               accessibilityRole="button" accessibilityLabel={`Place ${r.place}: @${r.handle}, ${fmt(r.score)}`}
               style={{ alignItems: 'center', gap: spacing[1], width: '31%' }}>
               {step === 1 ? <Icon name="trophy" size={20} color={color} /> : null}
-              <Avatar handle={r.handle} color={r.color} rank={r.rank} size={step === 1 ? 60 : 48} />
+              <Avatar handle={r.handle} color={r.color} rank={r.rank} photoUrl={r.photoUrl} size={step === 1 ? 60 : 48} />
               <Text variant="callout" numberOfLines={1}>{`@${r.handle}`}</Text>
               <Text variant="heading" color={color} style={{ fontFamily: 'Rajdhani_700Bold', fontSize: 18 }}>{fmt(r.score)}</Text>
               <View style={{ width: '100%', height: step === 1 ? 54 : step === 2 ? 38 : 28, borderTopLeftRadius: 8, borderTopRightRadius: 8, backgroundColor: `${color}2E`, alignItems: 'center', justifyContent: 'center' }}>

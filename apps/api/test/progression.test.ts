@@ -56,4 +56,18 @@ describe('Rank Trials API', () => {
     expect(j.sources.END).toBe('measured');
     expect(j.stats.STR).toBeGreaterThan(40);
   });
+
+  it('opening the profile stores the stats once, not on every visit', async () => {
+    const { db, prisma } = fakeDb({ level: 10 });
+    let writes = 0;
+    const states = prisma.hunterState as any;
+    const update = states.update;
+    states.update = async (a: any) => { writes++; return update(a); };
+    const get = async () => (await (await app(prisma).request('/progression', { headers: { Authorization: 'Bearer x' } })).json()) as any;
+    const first = await get();
+    expect(writes).toBe(1);
+    expect(db.state.str).toBe(first.stats.STR);
+    expect((await get()).stats.STR).toBeCloseTo(first.stats.STR, 2);
+    expect(writes).toBe(1);
+  });
 });

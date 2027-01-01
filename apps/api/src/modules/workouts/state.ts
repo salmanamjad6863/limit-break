@@ -40,7 +40,7 @@ export async function getTrainingState(prisma: PrismaClient, userId: string): Pr
   return {
     activeProgramId: active,
     completedSessions,
-    recent,
+    recent: recent.workouts,
     bestE1rm: Object.fromEntries(records.filter((r) => r._max.e1rmKg != null).map((r) => [r.exerciseId, round1(r._max.e1rmKg!)])),
     lastSet: Object.fromEntries(lastSets.map((r) => [r.exerciseId, { reps: r.reps, loadKg: r.weightKg }])),
     avoid: p?.avoidExercises ?? [],

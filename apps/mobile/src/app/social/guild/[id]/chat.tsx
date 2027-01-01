@@ -1,57 +1,51 @@
-/**
- * Guild chat: loads via API, then listens on Supabase Realtime (GuildMessage INSERT)
- * when RLS allows the authenticated user to see their guild's rows.
- */
-import { useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useMemo } from 'react';
+import { useCommunityMe } from '@/features/community/api';
+import { heroColor } from '@/features/community/PostCard';
 import { useGuildMessages, useMyGuild, usePostGuildMessage } from '@/features/social/api';
-import { supabase } from '@/lib/supabase';
+import { isUnsent, realId, useLiveChat } from '@/features/social/chatCache';
 import { ChatView } from '@/features/social/ChatView';
 import { ScreenHeader } from '@/ui';
 
+const openHunter = (handle: string) => router.push(`/community/hunter/${handle}`);
+
+/** Guild chat: loads from the API, then listens for new messages. */
 export default function GuildChat() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const mine = useMyGuild();
-  const guild = mine.data?.guild;
+  const guild = useMyGuild().data?.guild;
+  const me = useCommunityMe().data;
   const query = useGuildMessages(id);
-  // the realtime handler below reads the latest query through this ref (subscribing once per guild)
-  const queryRef = useRef(query);
-  useEffect(() => {
-    queryRef.current = query;
-  });
   const post = usePostGuildMessage(id);
-  // the query cache is the list: realtime inserts refetch it, and sends appear in it instantly
-  const live = query.data?.messages ?? [];
+  const messages = query.data?.messages;
+  const rows = useMemo(() => (messages ?? []).map((m) => ({
+    id: m.id, body: m.body, mine: m.mine, status: m.status, createdAt: m.createdAt, replyTo: m.replyTo,
+    author: m.author.handle, authorColor: heroColor(m.author), authorPhoto: m.author.photoUrl,
+  })), [messages]);
+  useLiveChat('GuildMessage', 'guildId', id, query.refetch, (mid) => rows.some((m) => realId(m.id) === mid));
 
-  useEffect(() => {
-    if (!id || !supabase) return;
-    const channel = supabase
-      .channel(`guild:${id}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'GuildMessage', filter: `guildId=eq.${id}` }, (payload) => {
-        const row = payload.new as { id: string; authorId: string; body: string; status: string; createdAt: string };
-        if (!row?.id) return;
-        if (row.status !== 'visible') return; // pending ones show via API refetch for the author
-        // realtime payload has no author card: refetch for complete rows (skip ones we already have)
-        if (!(queryRef.current.data?.messages ?? []).some((m) => m.id === row.id)) void queryRef.current.refetch();
-      })
-      .subscribe();
-    return () => {
-      void supabase?.removeChannel(channel);
-    };
-  }, [id]);
-
-  const title = guild?.id === id ? guild.name : 'Guild chat';
+  // the same rules as the server, said up front instead of after a refused send
+  const locked = me?.isMinor ? 'Guild chat is for hunters 18 and over.'
+    : me && me.trustLevel < 1 ? 'You can write here after 3 days and 3 logged workouts.' : null;
+  const problem = post.isError && rows.some((m) => isUnsent(m.id)) ? (post.error as Error).message
+    : query.isError && !rows.length ? 'Couldn’t load this chat. Check your connection.' : null;
 
   return (
     <ChatView
-      header={<ScreenHeader title={title} />}
-      note="Pre-moderated. Trust level 1+ and age 18+ required."
-      rows={live.map((m) => ({ id: m.id, body: m.body, mine: m.mine, status: m.status, createdAt: m.createdAt, author: m.author.handle, replyTo: m.replyTo }))}
-      onSend={(text, reply) => post.send(text, reply)}
+      header={<ScreenHeader title={guild?.id === id ? guild.name : 'Guild chat'} />}
+      note={locked ?? undefined}
+      rows={rows}
+      loading={query.isLoading}
+      loadingOlder={query.loadingOlder}
+      onLoadOlder={query.loadOlder}
+      onSend={post.send}
+      onRetry={post.resend}
+      onDiscard={(m) => post.discard(m.id)}
+      onOpenAuthor={openHunter}
+      canSend={!locked}
       placeholder="Message the guild…"
       maxLength={500}
       empty="No messages yet. Rally your guild."
-      error={post.isError ? `Couldn’t send: ${(post.error as Error).message}` : null}
+      error={problem}
     />
   );
 }

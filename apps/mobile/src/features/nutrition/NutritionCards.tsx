@@ -32,8 +32,18 @@ export function WeekStrip({ date, today, days, onPick }: {
 }) {
   const { c, radius } = useTheme();
   const monday = mondayOf(date);
+  // the diary loads the last 180 days
+  const arrow = (icon: IconName, label: string, to: string, disabled: boolean) => (
+    <PressableScale haptic="tap" disabled={disabled} onPress={() => onPick(to)} hitSlop={{ top: 4, bottom: 4, left: 12, right: 2 }}
+      accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }}
+      style={{ width: 20, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.25 : 1 }}>
+      <Icon name={icon} size={18} color={c.textDim} />
+    </PressableScale>
+  );
+  const next = shiftDate(date, 7);
   return (
-    <View style={{ flexDirection: 'row', gap: 6 }}>
+    <View style={{ flexDirection: 'row', gap: 4 }}>
+      {arrow('chevron-back', 'Previous week', shiftDate(date, -7), shiftDate(monday, -7) < shiftDate(today, -175))}
       {WD.map((w, i) => {
         const d = shiftDate(monday, i);
         const future = d > today;
@@ -55,6 +65,7 @@ export function WeekStrip({ date, today, days, onPick }: {
           </PressableScale>
         );
       })}
+      {arrow('chevron-forward', 'Next week', next > today ? today : next, monday >= mondayOf(today))}
     </View>
   );
 }

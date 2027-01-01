@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { HealthSyncCard } from '@/features/health/HealthSyncCard';
 import { useNutritionActions, useNutritionSummary } from '@/features/nutrition';
+import { ApiError } from '@/lib/api';
 import { useTheme } from '@/theme';
 import { Button, Card, Page, PressableScale, ScreenHeader, SectionHeader, SkeletonBlock, SkeletonList, SkeletonPulse, SkeletonStack, Text } from '@/ui';
 import { Segmented, TextField } from '@/ui/form';
@@ -116,7 +117,7 @@ export default function NutritionSettingsScreen() {
       <TextField label={`Protein (g) · auto ${data.plan.proteinG}`} placeholder="auto" value={pText} onChangeText={setProtein} keyboardType="number-pad" />
       <TextField label={`Fat (g) · auto ${data.plan.fatG}`} placeholder="auto" value={fText} onChangeText={setFat} keyboardType="number-pad" />
       {invalid ? <Text variant="caption" color={c.warning}>Protein 40–400 g, fat 20–250 g, body fat 3–60%.</Text> : null}
-      {updateSettings.isError ? <Text variant="caption" color={c.warning}>Couldn’t save. That rate isn’t available for this goal.</Text> : null}
+      {updateSettings.isError ? <Text variant="caption" color={c.warning}>{updateSettings.error instanceof ApiError && updateSettings.error.status === 400 ? 'Couldn’t save. That rate isn’t available for this goal.' : 'Couldn’t save. Check your connection and try again.'}</Text> : null}
       <Text variant="caption" muted>Safety: targets never go below your BMR or a safe floor, and deficits are capped. No rewards are ever given for eating less.</Text>
 
       <SectionHeader title="Health sync" />

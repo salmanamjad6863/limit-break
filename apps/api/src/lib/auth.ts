@@ -79,7 +79,10 @@ export function supabaseStorage(supabaseUrl: string, serviceRoleKey: string) {
     },
     async remove(bucket: string, path: string) {
       const res = await fetch(`${base}/object/${bucket}/${path}`, { method: 'DELETE', headers });
-      if (!res.ok && res.status !== 404) throw new Error(`remove failed: ${res.status}`);
+      if (res.ok || res.status === 404) return;
+      // Supabase Storage answers a missing object with HTTP 400 and statusCode "404" in the body
+      const body = (await res.json().catch(() => null)) as { statusCode?: string | number } | null;
+      if (String(body?.statusCode) !== '404') throw new Error(`remove failed: ${res.status}`);
     },
   };
 }

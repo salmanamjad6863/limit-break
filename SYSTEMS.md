@@ -632,7 +632,7 @@ Upheld reports move a user down one level for 30 days. Spam is shadow-limited: t
 |---|---|
 | **Friend Streak** | Two friends both complete the Daily Quest → a shared streak on both profiles. Each friend can **gift a Streak Shield** once a month |
 | **Duels** | A 7-day challenge. Score = `XP this week / own 4-week average weekly XP`, so a beginner can beat a veteran |
-| **Guilds** | Up to 20 members; Leader / Officer / Member. Public (filter by language, timezone, class, level band) or private (code) |
+| **Guilds** | Founding one needs D-Rank (`GUILD_FOUNDER_RANK`); any rank can join. Up to 20 members; Leader / Officer / Member. Public (filter by language, timezone, class, level band) or private (code) |
 | **Leagues** | Weekly XP leagues of 30 (Bronze → Mythic). Top 7 promote, bottom 5 demote |
 | **Hunter License** | Shareable card (rank, class, Power Level, title, hero) exported to Instagram, TikTok and WhatsApp |
 

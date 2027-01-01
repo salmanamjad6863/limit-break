@@ -6,11 +6,12 @@
 import type { AchievementsResponse, Reward } from '@lb/contracts';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
+import { Alert } from 'react-native';
 import { useCelebrations } from '@/features/celebrations';
 import { useSession } from '@/features/session/store';
 import { useTrainingProfile } from '@/features/training/profile';
 import { api, unwrap } from '@/lib/api';
-import { queryClient } from '@/lib/query';
+import { ONLINE_ONLY, queryClient } from '@/lib/query';
 import { localCheck, useAchievementLocal } from './local';
 
 export const achievementsKey = ['achievements'] as const;
@@ -55,12 +56,19 @@ export function useAchievementWatcher() {
 export function useEquipTitle() {
   const status = useSession((s) => s.status);
   return useMutation({
+    ...ONLINE_ONLY,
     mutationFn: async (title: string | null) => {
       if (status === 'signedIn') await unwrap(await api.achievements.title.$put({ json: { title } }));
       else useAchievementLocal.getState().set({ title });
     },
     onMutate: (title) => {
+      const prev = queryClient.getQueriesData<AchievementsResponse>({ queryKey: achievementsKey }).find(([, d]) => d)?.[1]?.equippedTitle ?? null;
       queryClient.setQueriesData<AchievementsResponse>({ queryKey: achievementsKey }, (d) => (d ? { ...d, equippedTitle: title, rewards: [] } : d));
+      return prev;
+    },
+    onError: (_e, _v, prev) => {
+      queryClient.setQueriesData<AchievementsResponse>({ queryKey: achievementsKey }, (d) => (d ? { ...d, equippedTitle: prev ?? null, rewards: [] } : d));
+      Alert.alert('Title not changed', 'Check your connection and try again.');
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['community'] });

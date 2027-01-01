@@ -23,6 +23,20 @@ describe('Quests API', () => {
     expect(db.quests.filter((q) => q.templateId === 'daily')).toHaveLength(1);
   });
 
+  it('answers from plain reads once the day is set up, in any timezone', async () => {
+    for (const tz of ['UTC', 'Pacific/Kiritimati', 'Pacific/Pago_Pago']) {
+      const { db, prisma } = fakeDb();
+      db.profile.timezone = tz;
+      const first = (await (await req(prisma, '/quests/today')).json()) as any;
+      expect(first.date).toBe(gameDate(new Date(), tz));
+      const tx = prisma.$transaction;
+      prisma.$transaction = () => { throw new Error('no transaction expected'); };
+      const again = await (await req(prisma, '/quests/today')).json();
+      prisma.$transaction = tx;
+      expect(again).toEqual(first);
+    }
+  });
+
   it('completing the daily grants 50 XP + streak bonus once and bumps the displayed streak', async () => {
     const { db, prisma } = fakeDb({ streak: { streak: 4, longest: 4, lastResolved: '2099-01-01' } });
     const t = (await (await req(prisma, '/quests/today')).json()) as any;

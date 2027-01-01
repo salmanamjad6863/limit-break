@@ -117,28 +117,34 @@ export const setCardPhotoStorage = (storage: Deps['storage']) => {
 export async function hunterCards(prisma: PrismaClient, ids: string[], storage: Deps['storage'] = cardStorage): Promise<Map<string, HunterCardDto>> {
   const unique = [...new Set(ids)];
   if (!unique.length) return new Map();
-  const rows = await prisma.publicProfile.findMany({
-    where: { userId: { in: unique } },
-    select: {
-      userId: true, handle: true, photoKey: true, photoStatus: true,
-      profile: { select: { heroId: true, heroClass: true, title: true, avatarLoadout: { select: { frame: true, aura: true } }, state: { select: { level: true, rank: true, str: true, agi: true, end: true, vit: true, spi: true } } } },
-    },
-  });
+  // flat and side by side: nested selects run one after another, and every feed, chat and board waits on this
+  const where = { userId: { in: unique } };
+  const [rows, profiles, states, loadouts] = await Promise.all([
+    prisma.publicProfile.findMany({ where, select: { userId: true, handle: true, photoKey: true, photoStatus: true } }),
+    prisma.profile.findMany({ where: { id: { in: unique } }, select: { id: true, heroId: true, heroClass: true, title: true } }),
+    prisma.hunterState.findMany({ where, select: { userId: true, level: true, rank: true, str: true, agi: true, end: true, vit: true, spi: true } }),
+    prisma.avatarLoadout.findMany({ where, select: { userId: true, frame: true, aura: true } }),
+  ]);
+  const profileOf = new Map(profiles.map((p) => [p.id, p]));
+  const stateOf = new Map(states.map((s) => [s.userId, s]));
+  const loadoutOf = new Map(loadouts.map((l) => [l.userId, l]));
   const out = new Map<string, HunterCardDto>();
   const urls = new Map(await Promise.all(rows.filter((r) => r.photoKey && r.photoStatus === 'visible').map(async (r) => [r.userId, await photoUrl(storage, r.photoKey!)] as const)));
   for (const r of rows) {
-    const s = r.profile.state;
+    const p = profileOf.get(r.userId);
+    const s = stateOf.get(r.userId);
+    const look = loadoutOf.get(r.userId);
     const level = s?.level ?? 1;
     const stats = { STR: displayStat(s?.str ?? 10), AGI: displayStat(s?.agi ?? 10), END: displayStat(s?.end ?? 10), VIT: displayStat(s?.vit ?? 10), SPI: displayStat(s?.spi ?? 10) };
     out.set(r.userId, {
-      userId: r.userId, handle: r.handle, heroId: r.profile.heroId, heroClass: (r.profile.heroClass as HunterCardDto['heroClass']) ?? null,
+      userId: r.userId, handle: r.handle, heroId: p?.heroId ?? null, heroClass: (p?.heroClass as HunterCardDto['heroClass']) ?? null,
       rank: RANK(s?.rank), level,
       // same Power Level as the Home screen (display stats, scaled by level)
       powerLevel: powerLevel(stats, level),
-      title: r.profile.title ?? null,
+      title: p?.title ?? null,
       photoUrl: urls.get(r.userId) ?? null,
-      frame: r.profile.avatarLoadout?.frame ?? null,
-      aura: r.profile.avatarLoadout?.aura ?? null,
+      frame: look?.frame ?? null,
+      aura: look?.aura ?? null,
     });
   }
   return out;

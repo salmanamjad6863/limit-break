@@ -29,7 +29,7 @@ export const workoutRoutes = new Hono<AppEnv>()
     return c.json(res);
   })
   .get('/', zValidator('query', z.object({ before: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() })), async (c) =>
-    c.json({ workouts: await s.listWorkouts(db(c), me(c), c.req.valid('query').before) }),
+    c.json(await s.listWorkouts(db(c), me(c), c.req.valid('query').before)),
   )
   .post('/manual', zValidator('json', ManualWorkoutInput), async (c) => c.json(await guard(() => s.logManual(db(c), me(c), c.req.valid('json')))))
   .get('/notes', async (c) => c.json(await s.getNotes(db(c), me(c))))

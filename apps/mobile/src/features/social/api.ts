@@ -8,8 +8,10 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '@/features/session';
 import { unwrapCommunity } from '@/features/community/api';
-import { api } from '@/lib/api';
+import { ApiError, api } from '@/lib/api';
 import { newId } from '@/lib/id';
+import { retryUpTo } from '@/lib/query';
+import { dropUnsent, markFailed, mergeNewest, putSending, putSent, realId, useOlderMessages, type ChatPage } from './chatCache';
 
 export const socialKeys = {
   all: ['social'] as const,
@@ -17,6 +19,7 @@ export const socialKeys = {
   requests: ['social', 'follow-requests'] as const,
   duels: ['social', 'duels'] as const,
   guildMine: ['social', 'guild', 'mine'] as const,
+  openGuilds: ['social', 'guild', 'open'] as const,
   guild: (id: string) => ['social', 'guild', id] as const,
   raid: (id: string) => ['social', 'raid', id] as const,
   guildMessages: (id: string) => ['social', 'guild', id, 'messages'] as const,
@@ -25,6 +28,9 @@ export const socialKeys = {
   messages: (id: string) => ['social', 'messages', id] as const,
   license: ['social', 'license'] as const,
 };
+
+/** Retry a send when the connection or server hiccups; a refusal (4xx) won't change, so show it right away. */
+const retrySend = (count: number, e: unknown) => !(e instanceof ApiError && e.status < 500) && retryUpTo(2)(count, e);
 
 const useSignedIn = () => useSession((s) => s.status === 'signedIn');
 
@@ -128,6 +134,15 @@ export function useMyGuild() {
   });
 }
 
+/** Public guilds with room, for hunters without one. */
+export function useOpenGuilds(enabled: boolean) {
+  const on = useSignedIn();
+  return useQuery({
+    queryKey: socialKeys.openGuilds, enabled: on && enabled, staleTime: 60_000,
+    queryFn: async () => unwrapCommunity<{ guilds: GuildDto[] }>(await api.social.guilds.$get({ query: {} })),
+  });
+}
+
 export function useCreateGuild() {
   const qc = useQueryClient();
   return useMutation({
@@ -166,38 +181,56 @@ export function useRaid(guildId: string | undefined) {
   });
 }
 
+type GuildChat = ChatPage<GuildMessageDto>;
+
 export function useGuildMessages(guildId: string | undefined) {
   const on = useSignedIn();
-  return useQuery({
-    queryKey: socialKeys.guildMessages(guildId ?? ''), enabled: on && !!guildId, staleTime: 10_000,
-    queryFn: async () => unwrapCommunity<{ messages: GuildMessageDto[] }>(await api.social.guilds[':id'].messages.$get({ param: { id: guildId! }, query: {} })),
+  const qc = useQueryClient();
+  const key = socialKeys.guildMessages(guildId ?? '');
+  const load = async (before?: string) =>
+    (await unwrapCommunity<{ messages: GuildMessageDto[] }>(await api.social.guilds[':id'].messages.$get({ param: { id: guildId! }, query: before ? { before } : {} }))).messages;
+  const q = useQuery({
+    queryKey: key, enabled: on && !!guildId, staleTime: 10_000, refetchOnMount: 'always',
+    queryFn: async () => {
+      const page = await load();
+      return mergeNewest(qc.getQueryData<GuildChat>(key), page);
+    },
   });
+  return { ...q, ...useOlderMessages<GuildMessageDto>(key, load) };
 }
 
-/** Post to guild chat: shows on tap ("Sending…"), stamped id for safe retries, removed again on failure. */
+type GuildSend = { id: string; body: string; reply: MessageReplyDto | null };
+
+/** Post to guild chat: shows on tap; if it can't be sent it stays in the thread as "Not sent" to retry. */
 export function usePostGuildMessage(guildId: string | undefined) {
   const qc = useQueryClient();
+  const key = socialKeys.guildMessages(guildId ?? '');
   const m = useMutation({
-    retry: 2,
-    // `reply` is only for the optimistic row; the API gets replyToId
-    mutationFn: async ({ reply: _reply, ...json }: CreateGuildMessageInput & { reply?: MessageReplyDto | null }) =>
-      unwrapCommunity<GuildMessageDto>(await api.social.guilds[':id'].messages.$post({ param: { id: guildId! }, json })),
-    onMutate: async (json: CreateGuildMessageInput & { reply?: MessageReplyDto | null }) => {
-      if (!guildId) return undefined;
-      const key = socialKeys.guildMessages(guildId);
-      await qc.cancelQueries({ queryKey: key });
-      const prev = qc.getQueryData<{ messages: GuildMessageDto[] }>(key);
-      const optimistic = {
-        id: `sending:${json.id}`, body: json.body, status: 'visible', mine: true, createdAt: new Date().toISOString(), replyTo: json.reply ?? null,
-        author: { userId: 'me', handle: 'you', heroId: null, heroClass: null, rank: 'E', level: 1, powerLevel: 0, title: null, photoUrl: null, frame: null, aura: null },
-      } as GuildMessageDto;
-      qc.setQueryData<{ messages: GuildMessageDto[] }>(key, { ...(prev ?? {}), messages: [optimistic, ...(prev?.messages ?? [])] });
-      return () => qc.setQueryData(key, prev);
+    retry: retrySend,
+    mutationFn: async ({ id, body, reply }: GuildSend) => {
+      const json: CreateGuildMessageInput = { id, body, replyToId: reply?.id ?? null };
+      return unwrapCommunity<GuildMessageDto>(await api.social.guilds[':id'].messages.$post({ param: { id: guildId! }, json }));
     },
-    onError: (_e, _v, undo) => undo?.(),
-    onSettled: () => guildId && void qc.invalidateQueries({ queryKey: socialKeys.guildMessages(guildId) }),
+    onMutate: async ({ id, body, reply }: GuildSend) => {
+      await qc.cancelQueries({ queryKey: key });
+      putSending<GuildMessageDto>(qc, key, {
+        id, body, status: 'visible', mine: true, createdAt: new Date().toISOString(), replyTo: reply,
+        author: { userId: 'me', handle: 'you', heroId: null, heroClass: null, rank: 'E', level: 1, powerLevel: 0, title: null, photoUrl: null, frame: null, aura: null },
+      });
+    },
+    onSuccess: async (row) => {
+      // a recheck that started before the send landed would drop it again
+      await qc.cancelQueries({ queryKey: key });
+      putSent(qc, key, row);
+    },
+    onError: (_e, { id }) => void markFailed(qc, key, id),
   });
-  return { ...m, send: (body: string, reply?: MessageReplyDto | null) => m.mutate({ id: newId(), body, replyToId: reply?.id ?? null, reply }) };
+  return {
+    ...m,
+    send: (body: string, reply: MessageReplyDto | null) => m.mutate({ id: newId(), body, reply }),
+    resend: (row: { id: string; body: string; replyTo?: MessageReplyDto | null }) => m.mutate({ id: realId(row.id), body: row.body, reply: row.replyTo ?? null }),
+    discard: (id: string) => void dropUnsent(qc, key, id),
+  };
 }
 
 export function useLeague() {
@@ -208,63 +241,85 @@ export function useLeague() {
   });
 }
 
-export function useConversations() {
-  const on = useSignedIn();
+/** The inbox. `live` keeps it fresh while it's on screen (new messages move their thread to the top). */
+export function useConversations(live = false) {
+  const on = useSession((s) => s.status === 'signedIn' && !s.isGuest);
   return useQuery({
-    queryKey: socialKeys.conversations, enabled: on, staleTime: 20_000,
+    queryKey: socialKeys.conversations, enabled: on, staleTime: 20_000, refetchInterval: live ? 20_000 : false,
     queryFn: async () => unwrapCommunity<{ conversations: ConversationDto[] }>(await api.social.conversations.$get()),
   });
 }
 
-export function useMessages(conversationId: string | undefined) {
-  const on = useSignedIn();
-  return useQuery({
-    queryKey: socialKeys.messages(conversationId ?? ''), enabled: on && !!conversationId, staleTime: 10_000,
-    queryFn: async () => unwrapCommunity<{ messages: MessageDto[] }>(await api.social.conversations[':id'].messages.$get({ param: { id: conversationId! }, query: {} })),
-  });
+type Thread = ChatPage<MessageDto>;
+
+/** Opening a thread reads it: clear its badge in the cached inbox without another request. */
+function clearUnread(qc: ReturnType<typeof useQueryClient>, conversationId: string) {
+  qc.setQueryData<{ conversations: ConversationDto[] }>(socialKeys.conversations, (d) =>
+    d?.conversations.some((c) => c.id === conversationId && c.unread)
+      ? { ...d, conversations: d.conversations.map((c) => (c.id === conversationId ? { ...c, unread: 0 } : c)) }
+      : d);
 }
 
-/**
- * Send a DM. The message shows in the thread on tap ("Sending…"); the id is stamped once per send so a
- * retry never duplicates it, and a failure removes it again.
- */
-export function useSendMessage(conversationId?: string) {
+export function useMessages(conversationId: string | undefined) {
+  const on = useSignedIn();
   const qc = useQueryClient();
-  const m = useMutation({
-    retry: 2,
-    mutationFn: async ({ reply: _reply, ...input }: SendMessageInput & { reply?: MessageReplyDto | null }) =>
-      unwrapCommunity<MessageDto>(await api.social.messages.$post({ json: input })),
-    onMutate: async (input: SendMessageInput & { reply?: MessageReplyDto | null }) => {
-      if (!conversationId) return undefined;
-      const key = socialKeys.messages(conversationId);
-      await qc.cancelQueries({ queryKey: key });
-      const prev = qc.getQueryData<{ messages: MessageDto[] }>(key);
-      const optimistic: MessageDto = { id: `sending:${input.id}`, senderId: 'me', body: input.body, status: 'visible', mine: true, createdAt: new Date().toISOString(), replyTo: input.reply ?? null };
-      qc.setQueryData<{ messages: MessageDto[] }>(key, { messages: [optimistic, ...(prev?.messages ?? [])] });
-      return () => qc.setQueryData(key, prev);
-    },
-    onError: (_e, _v, undo) => undo?.(),
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: socialKeys.conversations });
-      void qc.invalidateQueries({ queryKey: ['social', 'messages'] });
+  const key = socialKeys.messages(conversationId ?? '');
+  const load = async (before?: string) =>
+    (await unwrapCommunity<{ messages: MessageDto[] }>(await api.social.conversations[':id'].messages.$get({ param: { id: conversationId! }, query: before ? { before } : {} }))).messages;
+  const q = useQuery({
+    // always asks on open: loading the newest page is also what marks the thread read on the server
+    queryKey: key, enabled: on && !!conversationId, staleTime: 10_000, refetchOnMount: 'always',
+    queryFn: async () => {
+      const page = await load();
+      clearUnread(qc, conversationId!);
+      return mergeNewest(qc.getQueryData<Thread>(key), page);
     },
   });
-  return { ...m, send: (peerId: string, body: string, reply?: MessageReplyDto | null) => m.mutate({ id: newId(), peerId, body, replyToId: reply?.id ?? null, reply }) };
+  return { ...q, ...useOlderMessages<MessageDto>(key, load) };
+}
+
+type DmSend = { id: string; peerId: string; body: string; reply: MessageReplyDto | null };
+
+/** Send a DM: shows on tap; if it can't be sent it stays in the thread as "Not sent" to retry. */
+export function useSendMessage(conversationId: string) {
+  const qc = useQueryClient();
+  const key = socialKeys.messages(conversationId);
+  const m = useMutation({
+    retry: retrySend,
+    mutationFn: async ({ id, peerId, body, reply }: DmSend) => {
+      const json: SendMessageInput = { id, peerId, body, replyToId: reply?.id ?? null };
+      return unwrapCommunity<MessageDto>(await api.social.messages.$post({ json }));
+    },
+    onMutate: async ({ id, body, reply }: DmSend) => {
+      await qc.cancelQueries({ queryKey: key });
+      putSending<MessageDto>(qc, key, { id, senderId: 'me', body, status: 'visible', mine: true, createdAt: new Date().toISOString(), replyTo: reply });
+    },
+    onSuccess: async (row) => {
+      // a recheck that started before the send landed would drop it again
+      await qc.cancelQueries({ queryKey: key });
+      putSent(qc, key, row);
+      void qc.invalidateQueries({ queryKey: socialKeys.conversations });
+    },
+    onError: (_e, { id }) => void markFailed(qc, key, id),
+  });
+  return {
+    ...m,
+    send: (peerId: string, body: string, reply: MessageReplyDto | null) => m.mutate({ id: newId(), peerId, body, reply }),
+    resend: (peerId: string, row: { id: string; body: string; replyTo?: MessageReplyDto | null }) => m.mutate({ id: realId(row.id), peerId, body: row.body, reply: row.replyTo ?? null }),
+    discard: (id: string) => void dropUnsent(qc, key, id),
+  };
 }
 
 export function useOpenConversation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (peerId: string) => unwrapCommunity<ConversationDto>(await api.social.conversations.$post({ json: { peerId } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: socialKeys.conversations }),
-  });
-}
-
-export function useMarkConversationRead() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (id: string) => unwrapCommunity(await api.social.conversations[':id'].read.$post({ param: { id } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: socialKeys.conversations }),
+    // the thread screen reads who it's with from the inbox: put it there so the chat opens ready to type
+    onSuccess: (convo) => {
+      qc.setQueryData<{ conversations: ConversationDto[] }>(socialKeys.conversations, (d) => ({
+        conversations: [convo, ...(d?.conversations ?? []).filter((c) => c.id !== convo.id)],
+      }));
+    },
   });
 }
 

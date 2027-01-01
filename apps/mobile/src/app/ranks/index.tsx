@@ -6,7 +6,7 @@ import { View } from 'react-native';
 import { useCelebrations } from '@/features/celebrations/store';
 import { useMe } from '@/features/progression';
 import { useTheme } from '@/theme';
-import { Bar, Button, Card, Icon, Page, Pill, ScreenHeader, Text } from '@/ui';
+import { Bar, Button, Card, Icon, LoadState, Page, Pill, ScreenHeader, Text } from '@/ui';
 import { FrameRing, RankEmblem, type FrameStyle } from '@/ui/fx';
 import { Appear } from '@/ui/motion';
 
@@ -18,9 +18,9 @@ const EPITHET: Record<Rank, string> = { E: 'Awakened', D: 'Hunter', C: 'Veteran'
  */
 export default function RankRoad() {
   const { c, spacing } = useTheme();
-  const { data: me } = useMe();
+  const { data: me, failed, refetch } = useMe();
   const enqueue = useCelebrations((s) => s.enqueue);
-  if (!me?.state) return <Page header={<ScreenHeader title="Rank Road" />}><Text dim>Loading…</Text></Page>;
+  if (!me?.state) return <Page header={<ScreenHeader title="Rank Road" />}><LoadState failed={failed} onRetry={() => void refetch()} what="your rank" /></Page>;
 
   const rank = me.state.rank as Rank;
   const at = RANKS.indexOf(rank);

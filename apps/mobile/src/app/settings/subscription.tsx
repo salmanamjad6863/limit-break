@@ -1,6 +1,5 @@
 import { features } from '@lb/content';
 import { Linking, Platform } from 'react-native';
-import { useFeature } from '@/features/paywall';
 import { useTheme } from '@/theme';
 import { Button, Card, Page, ScreenHeader, SectionHeader, Text } from '@/ui';
 
@@ -34,8 +33,7 @@ function manageUrl() {
 
 /** Plan card. Paywall stays off; Restore / Manage exist so this looks like a real product. */
 export default function SubscriptionSettings() {
-  const { c, spacing } = useTheme();
-  const paywall = useFeature('allPrograms');
+  const { c } = useTheme();
   const manage = manageUrl();
 
   return (
@@ -44,7 +42,7 @@ export default function SubscriptionSettings() {
         <Text variant="label" color={c.accentGlow}>Current</Text>
         <Text variant="title">Free</Text>
         <Text variant="callout" dim>
-          The full core loop is open. Awakened (premium) is not for sale yet — when it is, this screen is where you manage it.
+          Everything in the app is open to you today. Awakened (premium) isn’t for sale yet; when it is, you’ll manage it here.
         </Text>
       </Card>
 
@@ -81,9 +79,6 @@ export default function SubscriptionSettings() {
           onPress={() => void Linking.openURL(manage)}
         />
       ) : null}
-      <Text variant="caption" muted style={{ marginTop: spacing[2] }}>
-        {paywall.enabled ? 'Premium gates are currently unlocked for everyone.' : 'Premium gates follow your entitlement.'}
-      </Text>
     </Page>
   );
 }

@@ -95,7 +95,7 @@ export const WorkoutDetailDto = WorkoutSummaryDto.extend({
 });
 export type WorkoutDetailDto = z.infer<typeof WorkoutDetailDto>;
 
-export const WorkoutListResponse = z.object({ workouts: z.array(WorkoutSummaryDto) });
+export const WorkoutListResponse = z.object({ workouts: z.array(WorkoutSummaryDto), /** older pages exist (fetch with before = the oldest date shown) */ more: z.boolean().optional() });
 export type WorkoutListResponse = z.infer<typeof WorkoutListResponse>;
 
 /** Full replacement of the sets + notes; the server recomputes PRs, stats and XP as a diff. */

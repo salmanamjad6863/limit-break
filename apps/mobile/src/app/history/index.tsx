@@ -16,7 +16,7 @@ export default function History() {
   const { c, radius } = useTheme();
   const tz = useTrainingProfile().timezone || 'UTC';
   const today = gameDate(new Date(), tz);
-  const { workouts, isLoading } = useWorkoutHistory();
+  const { workouts, isLoading, failed, retry, hasOlder, loadOlder, loadingOlder, olderFailed } = useWorkoutHistory();
   const [day, setDay] = useState<string | null>(null);
   const [limit, setLimit] = useState(30);
   const byDate = useMemo(() => {
@@ -56,7 +56,7 @@ export default function History() {
                 return (
                   <PressableScale key={d} haptic="tap" disabled={future || !list.length} onPress={() => setDay(on ? null : d)} accessibilityRole="button"
                     accessibilityLabel={`${nice(d)}${list.length ? `, ${list.length} session${list.length > 1 ? 's' : ''}` : ''}`}
-                    style={{ width: '13%', aspectRatio: 1, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', gap: 2,
+                    style={{ width: '13%', height: 44, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', gap: 2,
                       backgroundColor: on ? `${c.accent}33` : kind ? `${kind}1F` : 'transparent', borderWidth: d === today ? 1.5 : 0, borderColor: c.accentGlow, opacity: future ? 0.3 : 1 }}>
                     <Text variant="caption" color={kind ? c.text : c.textMuted}>{String(Number(d.slice(8)))}</Text>
                     {kind ? <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: kind }} /> : null}
@@ -70,12 +70,22 @@ export default function History() {
           <Button variant="secondary" size="md" icon="add-circle-outline" label="Log a workout" onPress={() => router.push('/history/log')} />
           {day ? <Pill icon="close" label={`${nice(day)} · show all`} color={c.accentGlow} /> : null}
           {isLoading ? <Text dim>Loading…</Text> : null}
-          {!isLoading && !shown.length ? (
+          {failed ? (
+            <Card>
+              <Text variant="callout" dim>Couldn’t load your workouts. They’re safe; check your connection.</Text>
+              <Button variant="secondary" size="md" icon="refresh" label="Try again" onPress={retry} />
+            </Card>
+          ) : null}
+          {!isLoading && !failed && !shown.length ? (
             <Card><Text variant="callout" dim>No sessions yet. Your first workout will appear here with every set.</Text></Card>
           ) : null}
         </>
       }
-      footer={all.length > shown.length ? <Button variant="ghost" size="md" label={`Show more (${all.length - shown.length})`} onPress={() => setLimit((l) => l + 30)} /> : null}
+      footer={all.length > shown.length ? <Button variant="ghost" size="md" label={`Show more (${all.length - shown.length})`} onPress={() => setLimit((l) => l + 30)} />
+        : hasOlder && !day ? (
+          <Button variant="ghost" size="md" label={olderFailed ? 'Couldn’t load. Try again' : 'Show older workouts'} loading={loadingOlder}
+            onPress={() => { setLimit((l) => l + 30); loadOlder(); }} />
+        ) : null}
     />
   );
 }

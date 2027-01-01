@@ -11,7 +11,9 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import { communityKeys, unwrapCommunity, useCommunityMe } from '@/features/community/api';
 import { useSession } from '@/features/session/store';
 import { api } from '@/lib/api';
+import { takePhoto } from '@/lib/camera';
 import { newId } from '@/lib/id';
+import { ONLINE_ONLY } from '@/lib/query';
 import { zustandStorage } from '@/lib/storage';
 
 interface ProfilePhotoState {
@@ -29,8 +31,7 @@ export const useProfilePhoto = create<ProfilePhotoState>()(
 /** Pick and crop a square photo; returns its file uri (for upload) or null if cancelled. */
 export async function pickProfilePhoto(from: 'library' | 'camera'): Promise<string | null> {
   const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.35, base64: true };
-  const res = from === 'camera' ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
-  const a = res.canceled ? null : res.assets[0];
+  const a = from === 'camera' ? await takePhoto(opts) : (await ImagePicker.launchImageLibraryAsync(opts)).assets?.[0];
   if (!a?.base64) return null;
   useProfilePhoto.getState().set(`data:${a.mimeType ?? 'image/jpeg'};base64,${a.base64}`);
   return a.uri;
@@ -43,6 +44,7 @@ export function useCommunityPhoto() {
   const qc = useQueryClient();
   const canShare = status === 'signedIn' && !!me.data?.handle;
   const upload = useMutation({
+    ...ONLINE_ONLY,
     mutationFn: async (uri: string) => {
       const signed = await unwrapCommunity<SignProfilePhotoResponse>(await api.community['profile-photo'].sign.$post({ json: { id: newId() } }));
       const blob = await (await fetch(uri)).blob();
@@ -54,8 +56,9 @@ export function useCommunityPhoto() {
     onSettled: () => void qc.invalidateQueries({ queryKey: communityKeys.all }),
   });
   const remove = useMutation({
+    ...ONLINE_ONLY,
     mutationFn: async () => unwrapCommunity<ProfilePhotoStatus>(await api.community['profile-photo'].$put({ json: { storageKey: null } })),
     onSettled: () => void qc.invalidateQueries({ queryKey: communityKeys.all }),
   });
-  return { canShare, status: me.data?.photo?.status ?? 'none', upload, remove };
+  return { canShare, status: me.data?.photo?.status ?? 'none', url: me.data?.photo?.url ?? null, upload, remove };
 }

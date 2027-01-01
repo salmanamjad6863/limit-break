@@ -23,7 +23,7 @@ export const FoodDto = z.object({
   name: z.string().min(1).max(120),
   brand: z.string().max(80).nullable().optional(),
   per100: FoodPer100,
-  servings: z.array(z.object({ label: z.string().min(1).max(40), grams: z.number().positive().max(2000) })).max(12),
+  servings: z.array(z.object({ label: z.string().min(1).max(80), grams: z.number().positive().max(2000) })).max(12),
   source: z.enum(['usda', 'recipe', 'off', 'custom', 'quick']),
   verified: z.boolean(),
   barcode: z.string().max(32).nullable().optional(),
@@ -36,7 +36,8 @@ export const FoodLogInput = z.object({
   food: FoodDto,
   grams: z.number().positive().max(5000),
   meal: Meal,
-  servingLabel: z.string().max(40).nullable().optional(),
+  // "1.5 × " + the serving's own label
+  servingLabel: z.string().max(100).nullable().optional(),
   localDate: isoDate,
   loggedAt: z.iso.datetime({ offset: true }),
 });
@@ -45,7 +46,8 @@ export type FoodLogInput = z.infer<typeof FoodLogInput>;
 export const FoodLogPatch = z.object({
   grams: z.number().positive().max(5000).optional(),
   meal: Meal.optional(),
-  servingLabel: z.string().max(40).nullable().optional(),
+  // "1.5 × " + the serving's own label
+  servingLabel: z.string().max(100).nullable().optional(),
 });
 export type FoodLogPatch = z.infer<typeof FoodLogPatch>;
 
@@ -132,6 +134,10 @@ export const NutritionDayResponse = z.object({
   settings: NutritionSettings,
 });
 export type NutritionDayResponse = z.infer<typeof NutritionDayResponse>;
+
+/** Up to 7 days from `from` (never past today), loaded in one go for the week strip. */
+export const NutritionWeekResponse = z.object({ days: z.array(NutritionDayResponse) });
+export type NutritionWeekResponse = z.infer<typeof NutritionWeekResponse>;
 
 export const CheckInDto = z.object({
   verdict: z.enum(['insufficient', 'onTrack', 'faster', 'slower']),

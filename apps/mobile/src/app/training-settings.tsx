@@ -6,9 +6,9 @@ import { View } from 'react-native';
 import { useGymMode } from '@/features/depth';
 import { EQUIPMENT, FULL_GYM, INJURIES } from '@/features/onboarding/options';
 import { useToday, useTrainingProfile, useUpdateTraining } from '@/features/training';
-import { requestNotificationPermission } from '@/lib/notifications';
+import { useMe } from '@/features/progression';
 import { useTheme } from '@/theme';
-import { Button, Card, Page, PressableScale, ScreenHeader, SectionHeader, Text } from '@/ui';
+import { Button, Card, LoadState, Page, PressableScale, ScreenHeader, SectionHeader, Text } from '@/ui';
 import { Chips, Segmented } from '@/ui/form';
 
 const DAYS = [
@@ -23,6 +23,17 @@ const WARN: Record<string, string> = {
 
 /** Every training choice, editable any time (SYSTEMS.md §3.10). Changes apply from the next game day. */
 export default function TrainingSettings() {
+  const { data: me, failed, refetch } = useMe();
+  // the form starts from the saved profile, never from the defaults used while it loads
+  if (!me) return (
+    <Page header={<ScreenHeader title="Training settings" />}>
+      <LoadState failed={failed} onRetry={() => void refetch()} what="your training settings" />
+    </Page>
+  );
+  return <TrainingForm />;
+}
+
+function TrainingForm() {
   const { c, spacing, radius } = useTheme();
   const profile = useTrainingProfile();
   const today = useToday();
@@ -54,9 +65,8 @@ export default function TrainingSettings() {
   return (
     <Page header={<ScreenHeader title="Training settings" />}
       footer={<Button label="Save" icon="checkmark" disabled={!valid} loading={save.isPending}
-        onPress={async () => {
-          if (s.workoutTime) await requestNotificationPermission().catch(() => false);
-          save.mutate({ input: s, nextWorkout: today.workout.name });
+        onPress={() => {
+          save.mutate({ input: s, nextWorkout: today.workout.name, askReminders: s.workoutTime !== profile.workoutTime });
           router.back();
         }} />}>
       <SectionHeader title="Training days" />

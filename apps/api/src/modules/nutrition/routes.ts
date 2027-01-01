@@ -25,6 +25,9 @@ export const nutritionRoutes = new Hono<AppEnv>()
   .get('/day', zValidator('query', z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() })), async (c) =>
     c.json(await guard(async () => s.getDay(db(c), me(c), c.req.valid('query').date, await adaptive(c)))),
   )
+  .get('/week', zValidator('query', z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })), async (c) =>
+    c.json(await guard(async () => s.getWeek(db(c), me(c), c.req.valid('query').from, await adaptive(c)))),
+  )
   .get('/summary', async (c) => c.json(await guard(async () => s.getSummary(db(c), me(c), await adaptive(c)))))
   .put('/settings', zValidator('json', NutritionSettings), async (c) => c.json(await guard(async () => s.updateSettings(db(c), me(c), c.req.valid('json'), await adaptive(c)))))
   .post('/logs', zValidator('json', FoodLogInput), async (c) => c.json(await guard(() => s.addLog(db(c), me(c), c.req.valid('json')))))

@@ -1,7 +1,7 @@
 import { activeSlots } from '@lb/contracts';
 import { buildQuestFlow } from '@lb/engine';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { FollowAlongPlayer, type FollowResult } from '@/features/follow';
 import { useFirstGate } from '@/features/onboarding/firstGate';
 import { useQuestActions, useQuests } from '@/features/quests';
@@ -14,7 +14,11 @@ export default function QuestFollowAlong() {
   const { c } = useTheme();
   const { data } = useQuests();
   const { progress } = useQuestActions();
-  const quest = data && [data.daily, data.penalty, ...data.sides].find((q) => q?.id === id);
+  // the quest as it was when the player opened: a background refresh (or the 03:00 rollover) must not end the session
+  const live = data && [data.daily, data.penalty, ...data.sides].find((q) => q?.id === id);
+  const [opened, setOpened] = useState(live);
+  if (!opened && live) setOpened(live);
+  const quest = opened ?? live;
   const slots = quest ? activeSlots(quest) : [];
 
   // only the slots still open; remember each one's real index in the quest
@@ -24,7 +28,7 @@ export default function QuestFollowAlong() {
     return { steps: built, indexOf: open.map((x) => x.i) };
   }, [quest]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!data) return null;
+  if (!data && !quest) return null;
   if (!quest || steps.length === 0) return <Redirect href="/quests" />;
 
   const save = (r: FollowResult) => {
@@ -39,7 +43,7 @@ export default function QuestFollowAlong() {
       // the First Gate: show the win screen; mutateAsync resolves even after this screen is gone
       setFirstResult({ status: 'pending' });
       if (Object.keys(patch).length) {
-        progress.mutateAsync({ quest, progress: patch })
+        progress.mutateAsync({ quest, progress: patch, quiet: true })
           .then((r) => setFirstResult({
             status: 'done',
             completed: r.quest.status === 'COMPLETED',

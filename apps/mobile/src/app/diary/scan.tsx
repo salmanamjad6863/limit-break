@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useRef, useState, type ComponentType } from 'react';
 import { Platform, View } from 'react-native';
 import { useFoodDraft, useNutritionActions } from '@/features/nutrition';
+import { ApiError } from '@/lib/api';
 import { useTheme } from '@/theme';
 import { Button, Card, Page, ScreenHeader, Text } from '@/ui';
 import { TextField } from '@/ui/form';
@@ -57,7 +58,9 @@ export default function Scan() {
       <Button variant="secondary" size="md" icon="search" label="Look up" loading={lookupBarcode.isPending} disabled={code.trim().length < 6} onPress={() => find(code)} />
       {lookupBarcode.isError ? (
         <Card tint={c.warning}>
-          <Text variant="callout">{(lookupBarcode.error as Error).message}</Text>
+          <Text variant="callout">{lookupBarcode.error instanceof ApiError && lookupBarcode.error.status < 500
+            ? lookupBarcode.error.status === 400 ? 'That doesn’t look like a barcode.' : 'Product not found, or its label is incomplete.'
+            : 'Couldn’t look it up. Check your connection and try again.'}</Text>
           <Button variant="ghost" size="md" label="Create it as a new food" onPress={() => router.replace('/diary/create')} />
         </Card>
       ) : null}

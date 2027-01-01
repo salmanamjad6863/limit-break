@@ -32,8 +32,9 @@ const writes = userRateLimit('social-write', { limit: 60, windowMs: 60_000 });
 export const socialRoutes = new Hono<AppEnv>()
   .use(requireAuth)
   .on(['POST', 'PUT', 'DELETE'], '*', writes)
-  .use('/messages', userRateLimit('social-dm', { limit: 30, windowMs: 60_000 }))
-  .use('/guilds/:id/messages', userRateLimit('social-guild-chat', { limit: 30, windowMs: 60_000 }))
+  // sending only: reading a busy chat must never run into the limit
+  .on('POST', '/messages', userRateLimit('social-dm', { limit: 30, windowMs: 60_000 }))
+  .on('POST', '/guilds/:id/messages', userRateLimit('social-guild-chat', { limit: 30, windowMs: 60_000 }))
   /* friends */
   .get('/friends', async (c) => c.json(await guard(() => s.listFriends(ctx(c)))))
   .post('/friends', zValidator('json', target), async (c) => c.json(await guard(() => s.connect(ctx(c), c.req.valid('json').userId))))

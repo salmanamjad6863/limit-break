@@ -8,6 +8,7 @@ const prisma: any = {
   nutritionDay: { deleteMany: async () => {} }, food: { deleteMany: async () => {} },
   profile: { deleteMany: async () => {}, findUnique: async () => null },
   hunterState: { findUnique: async () => null },
+  bodyMetric: { findFirst: async () => null },
 };
 const app = createApp({ prisma, paywallEnabled: false, verifyToken: async () => ({ userId: USER }) });
 const req = (method: string, path: string, body?: unknown, extra: Record<string, string> = {}) =>

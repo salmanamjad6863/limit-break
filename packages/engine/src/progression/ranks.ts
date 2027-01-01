@@ -12,6 +12,13 @@ export const RANK_REQUIREMENTS: Record<Exclude<Rank, 'E'>, { level: number; comp
   S: { level: 80, composite: 95, minEvent: 75 },
 };
 
+/** Is `have` at or above `need`? SOVEREIGN (stored above S) counts as S; anything unknown counts as E. */
+export const rankAtLeast = (have: string | null | undefined, need: Rank) =>
+  Math.max(0, RANKS.indexOf((have === 'SOVEREIGN' ? 'S' : have) as Rank)) >= RANKS.indexOf(need);
+
+/** Founding a guild takes a hunter who has passed a Rank Trial. Joining one is open to every rank. */
+export const GUILD_FOUNDER_RANK: Rank = 'D';
+
 export const nextRank = (r: Rank): Exclude<Rank, 'E'> | null =>
   (RANKS[RANKS.indexOf(r) + 1] as Exclude<Rank, 'E'> | undefined) ?? null;
 

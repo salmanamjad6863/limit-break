@@ -140,15 +140,15 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "LIMITBREAK uses the camera to scan food barcodes.",
+          "cameraPermission": "LIMITBREAK uses the camera to scan food barcodes and to take your profile and progress photos.",
           "recordAudioAndroid": false
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "LIMITBREAK lets you pick a video of your Rank Trial to verify it for leaderboards.",
-          "cameraPermission": false,
+          "photosPermission": "LIMITBREAK lets you choose profile, progress and post photos, and the video that verifies a Rank Trial.",
+          "cameraPermission": "LIMITBREAK uses the camera to scan food barcodes and to take your profile and progress photos.",
           "microphonePermission": false
         }
       ],

@@ -1,11 +1,12 @@
 import { normalizeOffProduct, offProductUrl, OFF_USER_AGENT } from '@lb/content';
 import type {
   CopyInput, DayFlagsInput, FoodDto, FoodLogInput, FoodLogPatch, FoodSearchResponse, NutritionDayResponse, NutritionProfile,
-  NutritionSettings, NutritionSummaryResponse, WeighInInput,
+  NutritionSettings, NutritionSummaryResponse, NutritionWeekResponse, WeighInInput,
 } from '@lb/contracts';
 import { gameDate, nutrientsForGrams } from '@lb/engine';
-import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
+import { Alert } from 'react-native';
 import { useLocalHunter, useMe } from '@/features/progression';
 import { useSession } from '@/features/session';
 import { useTrainingProfile } from '@/features/training/profile';
@@ -13,15 +14,41 @@ import { useTraining } from '@/features/training/store';
 import { api, ApiError, unwrap } from '@/lib/api';
 import { newId } from '@/lib/id';
 import { withKeys } from '@/lib/mutation';
+import { queryClient, retryUpTo } from '@/lib/query';
 import { asDto, defaultNutrition, localDay, localSearch, localSummary, useNutritionLocal, type LocalData } from './local';
 import { track } from '@/lib/analytics';
 
 export const nutritionKeys = {
   all: ['nutrition'] as const,
   day: (date: string) => ['nutrition', 'day', date] as const,
+  weeks: ['nutrition', 'week'] as const,
+  /** `today` is part of the key: a new day means a new week answer */
+  week: (from: string, today: string) => ['nutrition', 'week', from, today] as const,
   summary: ['nutrition', 'summary'] as const,
   search: (q: string) => ['nutrition', 'search', q] as const,
 };
+
+/* ---------------- writes that survive a restart ---------------- */
+
+/** Diary writes run one after another: an edit or delete never overtakes the add it belongs to. */
+const diaryScope = { id: 'nutrition-diary' };
+const writeKey = (name: string) => ['nutrition', 'write', name] as const;
+const send = {
+  addLog: async (full: FoodLogInput): Promise<void> => void (await unwrap(await api.nutrition.logs.$post({ json: full }))),
+  patchLog: async ({ id, patch }: { id: string; patch: FoodLogPatch }): Promise<void> => void (await unwrap(await api.nutrition.logs[':id'].$patch({ param: { id }, json: patch }))),
+  deleteLog: async (id: string): Promise<void> => void (await unwrap(await api.nutrition.logs[':id'].$delete({ param: { id } }))),
+  setDay: async (input: DayFlagsInput): Promise<void> => void (await unwrap(await api.nutrition.day.$post({ json: input }))),
+  addWeighIn: async (full: WeighInInput): Promise<void> => void (await unwrap(await api.nutrition['weigh-ins'].$post({ json: full }))),
+  deleteWeighIn: async (id: string): Promise<void> => void (await unwrap(await api.nutrition['weigh-ins'][':id'].$delete({ param: { id } }))),
+  createFood: async (f: FoodDto): Promise<FoodDto> => unwrap<FoodDto>(await api.nutrition.foods.$post({ json: f })),
+};
+// keyed, so what you log offline is still sent if the app was closed in between (see the root layout)
+for (const name of Object.keys(send) as (keyof typeof send)[]) {
+  queryClient.setMutationDefaults(writeKey(name), { scope: diaryScope, mutationFn: send[name] as (v: never) => Promise<unknown> });
+}
+
+/** Reload everything nutrition on screen (pull to refresh, try again). */
+export const refreshNutrition = () => queryClient.invalidateQueries({ queryKey: nutritionKeys.all });
 
 /** Today's game date in the hunter's timezone (03:00 rollover). */
 export function useGameDate(): string {
@@ -64,47 +91,48 @@ function usePersistTarget(t: { effectiveFrom: string } | null | undefined) {
   }, [t?.effectiveFrom]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-export function useNutritionDay(date: string): { data: NutritionDayResponse | undefined; isLoading: boolean } {
+export function useNutritionDay(date: string): { data: NutritionDayResponse | undefined; isLoading: boolean; failed: boolean } {
+  const status = useSession((s) => s.status);
+  const n = useNutritionProfile();
+  const t = useTrainingProfile();
+  const d = useLocalData();
+  const today = useGameDate();
+  const qc = useQueryClient();
+  const remote = useQuery({
+    queryKey: nutritionKeys.day(date),
+    enabled: status === 'signedIn',
+    queryFn: async () => unwrap<NutritionDayResponse>(await api.nutrition.day.$get({ query: { date } })),
+    // the week strip already holds this day: show it at once while the fresh copy loads
+    placeholderData: () => qc.getQueriesData<NutritionWeekResponse>({ queryKey: nutritionKeys.weeks })
+      .flatMap(([, w]) => w?.days ?? []).findLast((x) => x.date === date),
+  });
+  const hours = useTrainingHours(date);
+  const local = useMemo(() => (status === 'demo' ? localDay(n, t, d, date, today, hours) : undefined), [status, n, t, d, date, today, hours]);
+  usePersistTarget(local?.storeTarget);
+  return status === 'demo'
+    ? { data: local?.response, isLoading: false, failed: false }
+    : { data: remote.data, isLoading: remote.isLoading, failed: status === 'signedIn' && !remote.data && !remote.isFetching };
+}
+
+/** Calories eaten vs target for the 7 days from `from` (week strip). Signed in: one request for the week. */
+export function useNutritionWeek(from: string): Record<string, { kcal: number; target: number; logged: boolean } | undefined> {
   const status = useSession((s) => s.status);
   const n = useNutritionProfile();
   const t = useTrainingProfile();
   const d = useLocalData();
   const today = useGameDate();
   const remote = useQuery({
-    queryKey: nutritionKeys.day(date),
+    queryKey: nutritionKeys.week(from, today),
     enabled: status === 'signedIn',
-    queryFn: async () => unwrap<NutritionDayResponse>(await api.nutrition.day.$get({ query: { date } })),
-  });
-  const hours = useTrainingHours(date);
-  const local = useMemo(() => (status === 'demo' ? localDay(n, t, d, date, today, hours) : undefined), [status, n, t, d, date, today, hours]);
-  usePersistTarget(local?.storeTarget);
-  return status === 'demo' ? { data: local?.response, isLoading: false } : { data: remote.data, isLoading: remote.isLoading };
-}
-
-/** Calories eaten vs target for several days (week strip). Signed in: the same cached day queries. */
-export function useNutritionDays(dates: string[]): Record<string, { kcal: number; target: number; logged: boolean } | undefined> {
-  const status = useSession((s) => s.status);
-  const n = useNutritionProfile();
-  const t = useTrainingProfile();
-  const d = useLocalData();
-  const today = useGameDate();
-  const remote = useQueries({
-    queries: dates.map((date) => ({
-      queryKey: nutritionKeys.day(date),
-      enabled: status === 'signedIn' && date <= today,
-      queryFn: async () => unwrap<NutritionDayResponse>(await api.nutrition.day.$get({ query: { date } })),
-      staleTime: 60_000,
-    })),
+    queryFn: async () => unwrap<NutritionWeekResponse>(await api.nutrition.week.$get({ query: { from } })),
   });
   return useMemo(() => {
-    const out: Record<string, { kcal: number; target: number; logged: boolean } | undefined> = {};
-    dates.forEach((date, i) => {
-      if (date > today) return;
-      const day = status === 'demo' ? localDay(n, t, d, date, today, 0).response : remote[i]?.data;
-      if (day) out[date] = { kcal: day.totals.kcal, target: day.plan.kcal, logged: day.logs.length > 0 };
-    });
-    return out;
-  }, [dates, today, status, n, t, d, remote]);
+    const days = status === 'demo'
+      ? Array.from({ length: 7 }, (_, i) => new Date(Date.parse(`${from}T00:00:00Z`) + i * 86_400_000).toISOString().slice(0, 10))
+        .filter((x) => x <= today).map((x) => localDay(n, t, d, x, today, 0).response)
+      : remote.data?.days ?? [];
+    return Object.fromEntries(days.map((day) => [day.date, { kcal: day.totals.kcal, target: day.plan.kcal, logged: day.logs.length > 0 }]));
+  }, [from, today, status, n, t, d, remote.data]);
 }
 
 export function useNutritionSummary(): { data: NutritionSummaryResponse | undefined } {
@@ -124,7 +152,7 @@ export function useNutritionSummary(): { data: NutritionSummaryResponse | undefi
   return { data: status === 'demo' ? local?.response : remote.data };
 }
 
-export function useFoodSearch(q: string): { foods: FoodDto[]; isLoading: boolean } {
+export function useFoodSearch(q: string): { foods: FoodDto[]; isLoading: boolean; /** server unreachable: these are the built-in foods only */ offline: boolean } {
   const status = useSession((s) => s.status);
   const d = useLocalData();
   const today = useGameDate();
@@ -141,8 +169,9 @@ export function useFoodSearch(q: string): { foods: FoodDto[]; isLoading: boolean
     // keep the last results on screen while the next query loads (no flicker to "Searching…")
     placeholderData: keepPreviousData,
   });
-  const local = useMemo(() => (status === 'demo' ? localSearch(q, d, today) : []), [status, q, d, today]);
-  return status === 'demo' ? { foods: local, isLoading: false } : { foods: remote.data ?? [], isLoading: remote.isLoading };
+  const offline = status === 'signedIn' && (remote.isError || (remote.fetchStatus === 'paused' && !remote.isSuccess));
+  const local = useMemo(() => (status === 'demo' || offline ? localSearch(q, d, today) : []), [status, offline, q, d, today]);
+  return status === 'demo' || offline ? { foods: local, isLoading: false, offline } : { foods: remote.data ?? [], isLoading: remote.isLoading, offline };
 }
 
 /* ---------------- optimistic day cache (signed in) ---------------- */
@@ -162,14 +191,16 @@ const dayTotals = (logs: DayData['logs']): DayData['totals'] => {
  * write and refetch follow; on error the snapshot comes back.
  */
 async function optimistic(qc: QueryClient, change: (d: DayData) => DayData | null) {
-  await qc.cancelQueries({ queryKey: ['nutrition', 'day'] });
-  const snaps = qc.getQueriesData<DayData>({ queryKey: ['nutrition', 'day'] });
-  for (const [key, d] of snaps) {
-    if (!d) continue;
+  await Promise.all([qc.cancelQueries({ queryKey: ['nutrition', 'day'] }), qc.cancelQueries({ queryKey: nutritionKeys.weeks })]);
+  const days = qc.getQueriesData<DayData>({ queryKey: ['nutrition', 'day'] });
+  const weeks = qc.getQueriesData<NutritionWeekResponse>({ queryKey: nutritionKeys.weeks });
+  const apply = (d: DayData) => {
     const next = change(d);
-    if (next) qc.setQueryData(key, next.logs === d.logs ? next : { ...next, totals: dayTotals(next.logs) });
-  }
-  return () => { for (const [key, d] of snaps) qc.setQueryData(key, d); };
+    return !next ? d : next.logs === d.logs ? next : { ...next, totals: dayTotals(next.logs) };
+  };
+  for (const [key, d] of days) if (d) qc.setQueryData(key, apply(d));
+  for (const [key, w] of weeks) if (w) qc.setQueryData(key, { ...w, days: w.days.map(apply) });
+  return () => { for (const [key, d] of [...days, ...weeks]) qc.setQueryData(key, d); };
 }
 
 /** Same as `optimistic`, for the cached summary (weigh-ins). */
@@ -187,46 +218,60 @@ export function useNutritionActions() {
   const local = () => useNutritionLocal.getState();
   const demo = status === 'demo';
   const refresh = () => {
-    if (!demo) qc.invalidateQueries({ queryKey: nutritionKeys.all });
+    if (demo) return;
+    // refetch once the last queued write lands, not after every tap
+    if (qc.isMutating({ predicate: (m) => m.options.scope?.id === diaryScope.id }) > 1) return;
+    qc.invalidateQueries({ queryKey: nutritionKeys.all });
+  };
+  /** Put the screen back and say so: these saves finish after their screen has closed. */
+  const failed = (what: string) => (_e: unknown, _v: unknown, undo: (() => void) | undefined) => {
+    undo?.();
+    Alert.alert(`${what} not saved`, 'Something went wrong on the way to the server. Please try again.');
   };
   const remember = (f: FoodDto) => {
     if (f.source !== 'usda' && f.source !== 'recipe') local().set({ foods: { ...local().foods, [f.id]: f } });
   };
 
   const addLog = useMutation({
+    mutationKey: writeKey('addLog'),
+    scope: diaryScope,
     mutationFn: async (full: FoodLogInput) => {
       const input = full;
       if (demo) {
         remember(input.food);
         if (!local().logs.some((l) => l.id === full.id)) local().set({ logs: [...local().logs, full] });
-      } else await unwrap(await api.nutrition.logs.$post({ json: full }));
+      } else await send.addLog(full);
       track({ event: 'food_logged', source: input.food.source, meal: input.meal });
     },
-    retry: 2,
-    onMutate: (full: FoodLogInput) => (demo ? undefined : optimistic(qc, (d) => (d.date === full.localDate && !d.logs.some((l) => l.id === full.id) ? { ...d, logs: [...d.logs, full] } : null))),
-    onError: (_e, _v, undo) => undo?.(),
+    retry: retryUpTo(2),
+    onMutate: (full: FoodLogInput) => (demo ? () => undefined : optimistic(qc, (d) => (d.date === full.localDate && !d.logs.some((l) => l.id === full.id) ? { ...d, logs: [...d.logs, full] } : null))),
+    onError: failed('Food'),
     onSettled: refresh,
   });
   const patchLog = useMutation({
+    mutationKey: writeKey('patchLog'),
+    scope: diaryScope,
     mutationFn: async ({ id, patch }: { id: string; patch: FoodLogPatch }) => {
       if (demo) local().set({ logs: local().logs.map((l) => (l.id === id ? { ...l, ...patch, servingLabel: patch.servingLabel !== undefined ? patch.servingLabel : l.servingLabel } : l)) });
-      else await unwrap(await api.nutrition.logs[':id'].$patch({ param: { id }, json: patch }));
+      else await send.patchLog({ id, patch });
     },
-    retry: 2,
-    onMutate: ({ id, patch }) => (demo ? undefined : optimistic(qc, (d) => (d.logs.some((l) => l.id === id)
+    retry: retryUpTo(2),
+    onMutate: ({ id, patch }) => (demo ? () => undefined : optimistic(qc, (d) => (d.logs.some((l) => l.id === id)
       ? { ...d, logs: d.logs.map((l) => (l.id === id ? { ...l, ...patch, servingLabel: patch.servingLabel !== undefined ? patch.servingLabel : l.servingLabel } : l)) }
       : null))),
-    onError: (_e, _v, undo) => undo?.(),
+    onError: failed('Change'),
     onSettled: refresh,
   });
   const deleteLog = useMutation({
+    mutationKey: writeKey('deleteLog'),
+    scope: diaryScope,
     mutationFn: async (id: string) => {
       if (demo) local().set({ logs: local().logs.filter((l) => l.id !== id) });
-      else await unwrap(await api.nutrition.logs[':id'].$delete({ param: { id } }));
+      else await send.deleteLog(id);
     },
-    retry: 2,
-    onMutate: (id: string) => (demo ? undefined : optimistic(qc, (d) => (d.logs.some((l) => l.id === id) ? { ...d, logs: d.logs.filter((l) => l.id !== id) } : null))),
-    onError: (_e, _v, undo) => undo?.(),
+    retry: retryUpTo(2),
+    onMutate: (id: string) => (demo ? () => undefined : optimistic(qc, (d) => (d.logs.some((l) => l.id === id) ? { ...d, logs: d.logs.filter((l) => l.id !== id) } : null))),
+    onError: failed('Change'),
     onSettled: refresh,
   });
   const copy = useMutation({
@@ -248,6 +293,7 @@ export function useNutritionActions() {
     onSuccess: refresh,
   });
   const setDay = useMutation({
+    mutationKey: writeKey('setDay'),
     mutationFn: async (input: DayFlagsInput) => {
       if (demo) {
         const cur = local().days[input.localDate] ?? { waterMl: 0, markedComplete: false, lowDayConfirm: false };
@@ -259,46 +305,50 @@ export function useNutritionActions() {
             },
           },
         });
-      } else await unwrap(await api.nutrition.day.$post({ json: input }));
+      } else await send.setDay(input);
     },
     // day flags are absolute values (water 500 ml): run writes in order so a quick double tap can't land stale
-    scope: { id: 'nutrition-day-flags' },
-    onMutate: (input: DayFlagsInput) => (demo ? undefined : optimistic(qc, (d) => (d.date === input.localDate ? {
+    scope: diaryScope,
+    onMutate: (input: DayFlagsInput) => (demo ? () => undefined : optimistic(qc, (d) => (d.date === input.localDate ? {
       ...d,
       waterMl: input.waterMl ?? d.waterMl,
       markedComplete: input.markedComplete ?? d.markedComplete,
       lowDayConfirm: input.lowDayConfirm ?? d.lowDayConfirm,
     } : null))),
-    onError: (_e, _v, undo) => undo?.(),
+    onError: failed('Change'),
     onSettled: refresh,
   });
   const addWeighIn = useMutation({
+    mutationKey: writeKey('addWeighIn'),
+    scope: diaryScope,
     mutationFn: async (full: WeighInInput) => {
       const input = full;
       if (demo) {
         // one weigh-in per day: the newest replaces the old one
         const rest = local().weighIns.filter((w) => w.date !== input.localDate);
         local().set({ weighIns: [...rest, { id: full.id, date: input.localDate, kg: input.weightKg }].sort((a, b) => a.date.localeCompare(b.date)) });
-      } else await unwrap(await api.nutrition['weigh-ins'].$post({ json: full }));
+      } else await send.addWeighIn(full);
       track({ event: 'weigh_in_logged' });
     },
     // one per day, newest wins (same rule as the server); the trend is the server's, so keep the last one until the refetch
-    onMutate: (full: WeighInInput) => (demo ? undefined : optimisticSummary(qc, (s) => {
+    onMutate: (full: WeighInInput) => (demo ? () => undefined : optimisticSummary(qc, (s) => {
       const rest = s.weighIns.filter((w) => w.date !== full.localDate);
       const before = rest.filter((w) => w.date < full.localDate).at(-1);
       const row = { id: full.id, date: full.localDate, kg: full.weightKg, trend: before?.trend ?? full.weightKg };
       return { ...s, weighIns: [...rest, row].sort((a, b) => a.date.localeCompare(b.date)) };
     })),
-    onError: (_e, _v, undo) => undo?.(),
+    onError: failed('Weigh-in'),
     onSettled: refresh,
   });
   const deleteWeighIn = useMutation({
+    mutationKey: writeKey('deleteWeighIn'),
+    scope: diaryScope,
     mutationFn: async (id: string) => {
       if (demo) local().set({ weighIns: local().weighIns.filter((w) => w.id !== id) });
-      else await unwrap(await api.nutrition['weigh-ins'][':id'].$delete({ param: { id } }));
+      else await send.deleteWeighIn(id);
     },
-    onMutate: (id: string) => (demo ? undefined : optimisticSummary(qc, (s) => ({ ...s, weighIns: s.weighIns.filter((w) => w.id !== id) }))),
-    onError: (_e, _v, undo) => undo?.(),
+    onMutate: (id: string) => (demo ? () => undefined : optimisticSummary(qc, (s) => ({ ...s, weighIns: s.weighIns.filter((w) => w.id !== id) }))),
+    onError: failed('Change'),
     onSettled: refresh,
   });
   const updateSettings = useMutation({
@@ -315,13 +365,17 @@ export function useNutritionActions() {
     },
   });
   const createFood = useMutation({
+    mutationKey: writeKey('createFood'),
+    scope: diaryScope,
     mutationFn: async (f: FoodDto): Promise<FoodDto> => {
       if (demo) {
         remember(f);
         return f;
       }
-      return unwrap<FoodDto>(await api.nutrition.foods.$post({ json: f }));
+      return send.createFood(f);
     },
+    onError: failed('Food'),
+    onSettled: refresh,
   });
   /** Barcode → food. Demo mode asks Open Food Facts directly (only the barcode is sent). */
   const lookupBarcode = useMutation({

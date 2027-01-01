@@ -13,6 +13,7 @@ import { useMemo } from 'react';
 import { useSession } from '@/features/session';
 import { ApiError, api } from '@/lib/api';
 import { newId } from '@/lib/id';
+import { ONLINE_ONLY } from '@/lib/query';
 
 export const communityKeys = {
   all: ['community'] as const,
@@ -69,6 +70,7 @@ export function useCommunityMe() {
 export function useUpdateCommunityProfile() {
   const qc = useQueryClient();
   return useMutation({
+    ...ONLINE_ONLY,
     mutationFn: async (input: UpdateCommunityProfileInput) => unwrapCommunity<CommunityMeResponse>(await api.community.me.$put({ json: input })),
     onSuccess: (me) => {
       qc.setQueryData(communityKeys.me, me);
@@ -265,7 +267,10 @@ export function useFollow() {
       return () => { for (const [key, p] of snaps) qc.setQueryData(key, p); };
     },
     onError: (_e, _v, undo) => undo?.(),
-    onSettled: () => void qc.invalidateQueries({ queryKey: communityKeys.all }),
+    // only what a follow changes: not every feed and board
+    onSettled: () => {
+      for (const queryKey of [['community', 'hunter'], communityKeys.me, communityKeys.feed('following'), ['social', 'friends']]) void qc.invalidateQueries({ queryKey });
+    },
   });
 }
 

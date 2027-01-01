@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@lb/db';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
+import { listWorkouts } from '../src/modules/workouts/service';
 import { fakeDb, USER, uuid } from './fakeDb';
 
 const NOW = Date.now();
@@ -112,5 +113,27 @@ describe('POST /workouts/finish', () => {
     })).json()) as any;
     expect(e.xp).toBe(r.granted);
     expect(e.delta).toBe(0);
+  });
+});
+
+describe('listWorkouts paging', () => {
+  const session = (n: number, localDate: string) => ({
+    id: uuid(n), userId: USER, localDate, startedAt: new Date(`${localDate}T10:00:00Z`), finishedAt: new Date(`${localDate}T11:00:00Z`),
+    kind: 'quick', source: 'app', name: `W${n}`, notes: null, cardioMinutes: 0, xpGranted: 1, programId: null, dayId: null, sets: [],
+  });
+  const db = (rows: ReturnType<typeof session>[]) =>
+    ({
+      workoutSession: { findMany: async ({ where, take }: any) => rows.filter((r) => !where.localDate || r.localDate < where.localDate.lt).slice(0, take) },
+      personalRecord: { findMany: async () => [] },
+    }) as unknown as PrismaClient;
+
+  it('never loses a session when a day straddles two pages', async () => {
+    const rows = [session(1, '2026-12-05'), session(2, '2026-12-04'), session(3, '2026-12-03'), session(4, '2026-12-03'), session(5, '2026-12-01')];
+    const first = await listWorkouts(db(rows), USER, undefined, 3);
+    expect(first.workouts.map((w) => w.name)).toEqual(['W1', 'W2']);
+    expect(first.more).toBe(true);
+    const second = await listWorkouts(db(rows), USER, '2026-12-04', 3);
+    expect(second.workouts.map((w) => w.name)).toEqual(['W3', 'W4', 'W5']);
+    expect(second.more).toBe(false);
   });
 });

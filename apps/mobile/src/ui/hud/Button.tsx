@@ -15,6 +15,7 @@ export function Button({
   loading,
   icon,
   size = 'lg',
+  destructive = false,
 }: {
   label: string;
   onPress?: () => void;
@@ -23,10 +24,12 @@ export function Button({
   loading?: boolean;
   icon?: IconName;
   size?: 'md' | 'lg';
+  /** secondary / ghost only: red label for actions that can't be undone */
+  destructive?: boolean;
 }) {
   const { c, radius, spacing } = useTheme();
   const height = size === 'lg' ? 54 : 44;
-  const fg = variant === 'primary' ? '#FFFFFF' : variant === 'secondary' ? c.text : c.accentGlow;
+  const fg = variant === 'primary' ? '#FFFFFF' : destructive ? c.danger : variant === 'secondary' ? c.text : c.accentGlow;
   const content = (
     <View style={{ height, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing[2], paddingHorizontal: spacing[5] }}>
       {loading ? <ActivityIndicator color={fg} /> : icon ? <Icon name={icon} size={18} color={fg} /> : null}

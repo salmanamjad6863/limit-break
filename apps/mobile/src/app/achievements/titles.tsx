@@ -3,19 +3,21 @@ import { router } from 'expo-router';
 import { View } from 'react-native';
 import { badgeIcon, TIER_LABEL, useAchievements, useEquipTitle } from '@/features/achievements';
 import { tierName } from '@lb/engine';
+import { loadFailed } from '@/lib/query';
 import { useTheme } from '@/theme';
-import { Card, Icon, Page, PressableScale, ScreenHeader, SkeletonList, SkeletonStack, Text } from '@/ui';
+import { Card, Icon, LoadState, Page, PressableScale, ScreenHeader, Text } from '@/ui';
 import { AchievementBadge } from '@/ui/fx';
 
 /** Wear one earned title: shown under your name on your profile, Hunter License and posts. */
 export default function Titles() {
   const { c, spacing, radius } = useTheme();
-  const { data } = useAchievements();
+  const query = useAchievements();
+  const { data } = query;
   const equip = useEquipTitle();
   if (!data) return (
     <Page header={<ScreenHeader title="Titles" />}>
       <Text variant="callout" dim>Your title shows under your name on your profile, your Hunter License and your posts. Earn more from gold and platinum tiers.</Text>
-      <SkeletonStack><SkeletonList rows={5} /></SkeletonStack>
+      <LoadState list failed={loadFailed(query)} onRetry={() => void query.refetch()} what="your titles" />
     </Page>
   );
   const pick = (title: string | null) => {

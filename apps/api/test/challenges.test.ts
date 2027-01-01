@@ -90,7 +90,7 @@ describe('habit challenges', () => {
     expect((await post({ tasks: [{ id: 't1', kind: 'exercise', exerciseId: 'nope', title: '', target: 10 }] })).status).toBe(400);
     expect((await post({ tasks: [] })).status).toBe(400);
     expect((await post({ graceDays: 3 })).status).toBe(400);
-    expect((await post({ startDate: '2027-01-01' })).status).toBe(400);
+    expect((await post({ startDate: addDays(TODAY, 365) })).status).toBe(400);
   });
 
   it('pays a full day once, never for toggling, and finishes with a bonus (grace covered the missed day)', async () => {

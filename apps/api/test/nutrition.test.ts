@@ -1,3 +1,5 @@
+import { curatedFoods } from '@lb/content';
+import { FoodLogInput } from '@lb/contracts';
 import { gameDate } from '@lb/engine';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
@@ -100,6 +102,38 @@ describe('Nutrition API', () => {
     const day = (await (await call(a, 'GET', '/nutrition/day')).json()) as any;
     expect(day.totals.kcal).toBe(Math.round(130 * 1.86));
     expect(day.logs[0].food.name).toBe('Rice, white, cooked');
+  });
+
+  it('the week answers the same as seven single days, stops at today and stores nothing', async () => {
+    const { db, prisma } = nutritionDb();
+    const a = app(prisma);
+    await call(a, 'POST', '/nutrition/logs', log(1));
+    db.sessions.push({ userId: USER, localDate: today(), kind: 'manual', cardioMinutes: 60, startedAt: new Date(), finishedAt: null });
+    const from = shift(today(), -2);
+    const week = (await (await call(a, 'GET', `/nutrition/week?from=${from}`)).json()) as any;
+    expect(week.days.map((d: any) => d.date)).toEqual([from, shift(from, 1), today()]);
+    expect(db.targets).toHaveLength(0);
+    for (const d of week.days) expect(d).toEqual(await (await call(a, 'GET', `/nutrition/day?date=${d.date}`)).json());
+    expect((await call(a, 'GET', '/nutrition/week?from=soon')).status).toBe(400);
+  });
+
+  it('every built-in food can be logged by any of its servings', () => {
+    for (const f of curatedFoods) {
+      for (const s of f.servings) {
+        const r = FoodLogInput.safeParse({ ...log(1), food: f, grams: s.grams, servingLabel: `12.5 × ${s.label}` });
+        expect(r.error?.issues ?? [], `${f.name}: ${s.label}`).toEqual([]);
+      }
+    }
+  });
+
+  it('a USDA food the search stored can be logged; an unknown one is refused', async () => {
+    const { db, prisma } = nutritionDb();
+    const a = app(prisma);
+    const bison = { ...rice, id: 'usda:1001', name: 'Bison' };
+    expect((await call(a, 'POST', '/nutrition/logs', { ...log(1), food: bison })).status).toBe(400);
+    db.foods.push({ id: 'usda:1001', name: 'Bison', kcal100: 120, p100: 20, c100: 0, f100: 3, servings: [], source: 'usda', verified: true, ownerId: null, brand: null, barcode: null, fiber100: null });
+    expect((await call(a, 'POST', '/nutrition/logs', { ...log(1), food: bison })).status).toBe(200);
+    expect(db.foods.find((f) => f.id === 'usda:1001')).toMatchObject({ kcal100: 120, p100: 20 }); // the client's numbers never win
   });
 
   it('edits, moves, deletes and copies logs — only your own', async () => {

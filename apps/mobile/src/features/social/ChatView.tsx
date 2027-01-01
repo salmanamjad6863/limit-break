@@ -8,15 +8,17 @@
  */
 import type { MessageReplyDto } from '@lb/contracts';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { FlatList, KeyboardAvoidingView, Platform, Pressable, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, TextInput, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 import { haptics } from '@/lib/haptics';
+import { Avatar } from '@/features/community/Avatar';
 import { ScreenBackground } from '@/ui/fx/ScreenBackground';
 import { useTheme } from '@/theme';
-import { Icon, PressableScale, Text } from '@/ui';
+import { Icon, PressableScale, SkeletonBlock, SkeletonPulse, Text } from '@/ui';
+import { isFailed, isUnsent, realId } from './chatCache';
 
 export type ChatReply = MessageReplyDto;
 
@@ -28,18 +30,31 @@ export interface ChatRow {
   createdAt: string;
   /** shown above others' messages (guild chat) */
   author?: string;
+  authorColor?: string;
+  authorPhoto?: string | null;
   /** the message this one answers */
   replyTo?: ChatReply | null;
 }
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+const dayKey = (iso: string) => new Date(iso).toDateString();
+/** "Today", "Yesterday", a weekday within the last week, otherwise the date. */
+function dayLabel(iso: string) {
+  const d = new Date(iso);
+  const midnight = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((midnight(new Date()) - midnight(d)) / 86_400_000);
+  if (days <= 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return d.toLocaleDateString(undefined, { weekday: 'long' });
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
+}
 /** how far a message must be dragged to count as "reply" */
 const REPLY_AT = 56;
 const snippet = (s: string) => (s.length > 140 ? `${s.slice(0, 139)}…` : s);
 const who = (r: { mine: boolean; authorHandle?: string | null; author?: string }) =>
   r.mine ? 'yourself' : r.authorHandle ?? r.author ? `@${r.authorHandle ?? r.author}` : 'them';
 
-export function ChatView({ header, note, rows, onSend, placeholder, maxLength, error, empty, canSend = true, peerHandle }: {
+export function ChatView({ header, note, rows, onSend, placeholder, maxLength, error, empty, canSend = true, peerHandle, loading = false, loadingOlder = false, onLoadOlder, onRetry, onDiscard, onOpenAuthor }: {
   header: ReactNode;
   /** DMs: the other person's handle, for "Replying to @…" (their rows carry no author) */
   peerHandle?: string;
@@ -53,6 +68,16 @@ export function ChatView({ header, note, rows, onSend, placeholder, maxLength, e
   error?: string | null;
   empty: string;
   canSend?: boolean;
+  /** first load, nothing to show yet */
+  loading?: boolean;
+  loadingOlder?: boolean;
+  /** scrolled near the oldest loaded message */
+  onLoadOlder?: () => void;
+  /** a message that couldn't be sent: try again, or remove it */
+  onRetry?: (m: ChatRow) => void;
+  onDiscard?: (m: ChatRow) => void;
+  /** tap on someone's avatar or name */
+  onOpenAuthor?: (handle: string) => void;
 }) {
   const { c, spacing, type } = useTheme();
   const [body, setBody] = useState('');
@@ -60,8 +85,19 @@ export function ChatView({ header, note, rows, onSend, placeholder, maxLength, e
   const [flash, setFlash] = useState<string | null>(null);
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const list = useRef<FlatList<ChatRow>>(null);
-  // the API returns oldest first while sends are added on top: sort once so the order never flips after a refetch
-  const sorted = useMemo(() => [...rows].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)), [rows]);
+  // newest first; a message on its way is always the newest, whatever this phone's clock says
+  const sorted = useMemo(() => {
+    const at = (m: ChatRow) => (m.id.startsWith('sending:') ? Number.MAX_SAFE_INTEGER : Date.parse(m.createdAt));
+    return [...rows].sort((a, b) => at(b) - at(a) || Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  }, [rows]);
+
+  const onFailed = useCallback((m: ChatRow) => {
+    Alert.alert('Message not sent', undefined, [
+      { text: 'Try again', onPress: () => onRetry?.(m) },
+      { text: 'Delete', style: 'destructive', onPress: () => onDiscard?.(m) },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }, [onRetry, onDiscard]);
 
   useEffect(() => {
     if (!flash) return;
@@ -88,6 +124,8 @@ export function ChatView({ header, note, rows, onSend, placeholder, maxLength, e
     setTimeout(wipe, 60);
     setReplyTo(null);
     onSend(text, replyTo);
+    // back to the newest message if you were reading history
+    list.current?.scrollToOffset({ offset: 0, animated: true });
   };
 
   const onChangeText = useCallback((t: string) => {
@@ -101,7 +139,7 @@ export function ChatView({ header, note, rows, onSend, placeholder, maxLength, e
   }, [wipe]);
 
   const startReply = useCallback((m: ChatRow) => {
-    if (m.status !== 'visible' || m.id.startsWith('sending:')) return;
+    if (m.status !== 'visible' || isUnsent(m.id)) return;
     setReplyTo({ id: m.id, body: snippet(m.body), authorHandle: m.mine ? null : m.author ?? peerHandle ?? null, mine: m.mine });
     input.current?.focus();
   }, [peerHandle]);
@@ -117,11 +155,13 @@ export function ChatView({ header, note, rows, onSend, placeholder, maxLength, e
     // inverted: index 0 is the newest (bottom). "older" is the message drawn above this one.
     const older = sorted[index + 1];
     const newer = sorted[index - 1];
-    const sameAs = (o?: ChatRow) => !!o && o.mine === m.mine && o.author === m.author;
+    const sameDay = (o?: ChatRow) => !!o && dayKey(o.createdAt) === dayKey(m.createdAt);
+    const sameAs = (o?: ChatRow) => !!o && o.mine === m.mine && o.author === m.author && sameDay(o);
     return (
-      <Bubble m={m} first={!sameAs(older)} last={!sameAs(newer)} flash={flash === m.id} onReply={startReply} onQuote={jumpTo} />
+      <Bubble m={m} first={!sameAs(older)} last={!sameAs(newer)} flash={flash === m.id} day={sameDay(older) ? null : dayLabel(m.createdAt)}
+        onReply={startReply} onQuote={jumpTo} onFailed={onFailed} onOpenAuthor={onOpenAuthor} />
     );
-  }, [sorted, flash, startReply, jumpTo]);
+  }, [sorted, flash, startReply, jumpTo, onFailed, onOpenAuthor]);
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
@@ -140,18 +180,24 @@ export function ChatView({ header, note, rows, onSend, placeholder, maxLength, e
             keyboardDismissMode="interactive"
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{ padding: spacing[4], flexGrow: 1 }}
+            // reading history: a new message below doesn't push the one you're on
+            maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 80 }}
+            onEndReached={onLoadOlder}
+            onEndReachedThreshold={0.6}
+            // inverted: the footer is drawn at the top, above the oldest message
+            ListFooterComponent={loadingOlder ? <ActivityIndicator color={c.textMuted} style={{ paddingVertical: spacing[3] }} /> : undefined}
             onScrollToIndexFailed={(info) => {
               // rows have different heights: get close first, then retry once they are measured
               list.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true });
               setTimeout(() => list.current?.scrollToIndex({ index: info.index, viewPosition: 0.5, animated: true }), 250);
             }}
-            ListEmptyComponent={
+            ListEmptyComponent={loading ? <ChatSkeleton /> : (
               // inverted lists draw the empty state upside down; flip it back
               <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing[2], transform: [{ scaleY: -1 }] }}>
                 <Icon name="chatbubbles-outline" size={28} color={c.textMuted} />
                 <Text variant="callout" muted style={{ textAlign: 'center' }}>{empty}</Text>
               </View>
-            }
+            )}
             renderItem={renderItem}
           />
           {error ? <Text variant="caption" color={c.danger} style={{ paddingHorizontal: spacing[4] }}>{error}</Text> : null}
@@ -188,26 +234,32 @@ export function ChatView({ header, note, rows, onSend, placeholder, maxLength, e
   );
 }
 
-const rowKey = (m: ChatRow) => m.id;
+/** the same key while sending and once sent, so the bubble never remounts */
+const rowKey = (m: ChatRow) => realId(m.id);
 
 /**
  * One message. Others' messages in a guild get the handle on the first of a run and a small avatar
  * on the last, like Instagram groups. Swipe toward the middle to reply: others' right, your own left.
  */
-const Bubble = memo(function Bubble({ m, first, last, flash, onReply, onQuote }: {
+const Bubble = memo(function Bubble({ m, first, last, flash, day, onReply, onQuote, onFailed, onOpenAuthor }: {
   m: ChatRow;
   /** first (oldest) of a run from the same sender */
   first: boolean;
   /** last (newest) of a run: shows the time and the avatar */
   last: boolean;
   flash: boolean;
+  /** day divider above this message, when it's the first of its day */
+  day: string | null;
   onReply: (m: ChatRow) => void;
   onQuote: (id: string) => void;
+  onFailed: (m: ChatRow) => void;
+  onOpenAuthor?: (handle: string) => void;
 }) {
   const { c, spacing, radius } = useTheme();
   const x = useSharedValue(0);
   const armed = useSharedValue(false);
-  const canReply = m.status === 'visible' && !m.id.startsWith('sending:');
+  const failed = isFailed(m.id);
+  const canReply = m.status === 'visible' && !isUnsent(m.id);
   const reply = useCallback(() => onReply(m), [onReply, m]);
   const showAvatar = !m.mine && !!m.author;
   // your own bubbles hug the right edge, so they swipe left (as on Instagram)
@@ -251,10 +303,12 @@ const Bubble = memo(function Bubble({ m, first, last, flash, onReply, onQuote }:
     borderTopRightRadius: m.mine && !first ? corner : radius.lg,
     borderBottomRightRadius: m.mine ? corner : radius.lg,
   };
-  const status = m.status === 'pending' ? 'Pending review' : m.id.startsWith('sending:') ? 'Sending…' : time(m.createdAt);
+  const status = failed ? 'Not sent · Tap to retry' : m.status === 'pending' ? 'Pending review' : m.id.startsWith('sending:') ? 'Sending…' : time(m.createdAt);
 
   return (
     <View style={{ marginTop: first ? spacing[3] : 2 }}>
+      {day ? <Text variant="micro" muted accessibilityRole="header" style={{ textAlign: 'center', marginTop: spacing[2], marginBottom: spacing[3] }}>{day}</Text> : null}
+      <View>
       <Animated.View pointerEvents="none" style={[{ position: 'absolute', [m.mine ? 'right' : 'left']: 0, top: 0, bottom: last ? 16 : 0, justifyContent: 'center' }, arrow]}>
         <View style={{ width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: c.surfaceRaised }}>
           <Icon name="arrow-undo" size={16} color={c.text} />
@@ -264,29 +318,43 @@ const Bubble = memo(function Bubble({ m, first, last, flash, onReply, onQuote }:
         <Animated.View style={[{ flexDirection: 'row', alignItems: 'flex-end', gap: spacing[2], justifyContent: m.mine ? 'flex-end' : 'flex-start' }, slide]}
           accessible
           accessibilityLabel={`${m.mine ? 'You' : m.author ? `@${m.author}` : 'Them'}${m.replyTo ? `, replying to ${who(m.replyTo)}` : ''}: ${m.body}. ${status}`}
-          accessibilityActions={canReply ? [{ name: 'reply', label: 'Reply' }] : undefined}
-          onAccessibilityAction={(e) => e.nativeEvent.actionName === 'reply' && reply()}>
+          accessibilityActions={[
+            ...(canReply ? [{ name: 'reply', label: 'Reply' }] : []),
+            ...(failed ? [{ name: 'retry', label: 'Try again or delete' }] : []),
+            ...(showAvatar && onOpenAuthor ? [{ name: 'profile', label: `Open @${m.author}` }] : []),
+          ]}
+          onAccessibilityAction={(e) => {
+            const a = e.nativeEvent.actionName;
+            if (a === 'reply') reply();
+            else if (a === 'retry') onFailed(m);
+            else if (a === 'profile') onOpenAuthor?.(m.author!);
+          }}>
           {showAvatar ? (
             <View style={{ width: 28, marginBottom: last ? 18 : 0 }}>
-              {last ? <Avatar handle={m.author!} /> : null}
+              {last ? (
+                <Pressable onPress={() => onOpenAuthor?.(m.author!)} hitSlop={8}>
+                  <Avatar handle={m.author!} color={m.authorColor ?? c.accent} photoUrl={m.authorPhoto} size={28} />
+                </Pressable>
+              ) : null}
             </View>
           ) : null}
           <View style={{ maxWidth: '78%', gap: 2, alignItems: m.mine ? 'flex-end' : 'flex-start' }}>
-            {first && showAvatar ? <Text variant="micro" color={c.accentGlow} style={{ marginLeft: 4 }}>{`@${m.author}`}</Text> : null}
+            {first && showAvatar ? <Text variant="micro" color={c.accentGlow} onPress={() => onOpenAuthor?.(m.author!)} style={{ marginLeft: 4 }}>{`@${m.author}`}</Text> : null}
             {m.replyTo ? <Quote r={m.replyTo} mine={m.mine} onPress={onQuote} /> : null}
-            <View style={[{
-              paddingHorizontal: spacing[3], paddingVertical: spacing[2],
+            <Pressable disabled={!failed} onPress={() => onFailed(m)} style={[{
+              opacity: failed ? 0.6 : 1, paddingHorizontal: spacing[3], paddingVertical: spacing[2],
               backgroundColor: m.mine ? c.accent : c.surfaceRaised,
               borderWidth: flash ? 2 : 0, borderColor: c.accentGlow,
             }, bubbleRadius]}>
               <Text variant="callout" color={m.mine ? '#FFFFFF' : c.text}>{m.body}</Text>
-            </View>
-            {last || m.status !== 'visible' || m.id.startsWith('sending:') ? (
-              <Text variant="micro" muted style={{ marginHorizontal: 4 }}>{status}</Text>
+            </Pressable>
+            {last || m.status !== 'visible' || isUnsent(m.id) ? (
+              <Text variant="micro" muted={!failed} color={failed ? c.danger : undefined} onPress={failed ? () => onFailed(m) : undefined} style={{ marginHorizontal: 4 }}>{status}</Text>
             ) : null}
           </View>
         </Animated.View>
       </GestureDetector>
+      </View>
     </View>
   );
 });
@@ -311,16 +379,14 @@ function Quote({ r, mine, onPress }: { r: ChatReply; mine: boolean; onPress: (id
   );
 }
 
-/** Initial in a coloured circle; colour is stable per handle. */
-function Avatar({ handle }: { handle: string }) {
-  const { c } = useTheme();
-  const hues = [c.accent, c.mana, c.accentGlow, c.success ?? c.accent, c.danger];
-  let h = 0;
-  for (const ch of handle) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  const bg = hues[h % hues.length];
+/** First load: bubble shapes at the bottom, where the messages will be. */
+function ChatSkeleton() {
+  const { spacing, radius } = useTheme();
   return (
-    <View style={{ width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: `${bg}33`, borderWidth: 1, borderColor: `${bg}88` }}>
-      <Text variant="micro" color={bg}>{handle.slice(0, 1).toUpperCase()}</Text>
-    </View>
+    <SkeletonPulse style={{ gap: spacing[3] }}>
+      {([['46%', true], ['62%', false], ['38%', false], ['55%', true]] as const).map(([w, mine], i) => (
+        <SkeletonBlock key={i} width={w} height={38} radius={radius.lg} style={{ alignSelf: mine ? 'flex-end' : 'flex-start' }} />
+      ))}
+    </SkeletonPulse>
   );
 }

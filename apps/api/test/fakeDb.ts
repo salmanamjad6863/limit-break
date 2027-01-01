@@ -3,6 +3,17 @@ import type { PrismaClient } from '@lb/db';
 export const USER = '00000000-0000-4000-8000-000000000001';
 export const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
+/** The four tables behind a hunter card (`hunterCards`), from one short description per hunter. */
+export function cardTables(hunters: { userId: string; handle: string; level?: number; rank?: string }[]) {
+  const of = <T>(ids: string[] | undefined, map: (h: (typeof hunters)[number]) => T) => hunters.filter((h) => !ids || ids.includes(h.userId)).map(map);
+  return {
+    publicProfile: { findMany: async ({ where }: any = {}) => of(where?.userId?.in, (h) => ({ userId: h.userId, handle: h.handle, photoKey: null, photoStatus: null })) },
+    profile: { findMany: async ({ where }: any) => of(where.id.in, (h) => ({ id: h.userId, heroId: null, heroClass: null, title: null })) },
+    hunterState: { findMany: async ({ where }: any) => of(where.userId.in, (h) => ({ userId: h.userId, level: h.level ?? 5, rank: h.rank ?? 'E', str: 10, agi: 10, end: 10, vit: 10, spi: 10 })) },
+    avatarLoadout: { findMany: async () => [] as any[] },
+  };
+}
+
 /** In-memory Prisma double covering what the workout and progression services use. */
 /** Minimal Prisma `where` matcher: equality, {gte,lte}, {in}, {not}. */
 export function matches(row: any, where: any = {}): boolean {

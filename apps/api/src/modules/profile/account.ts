@@ -3,6 +3,10 @@
  * and GDPR (erasure + portability). Deletion is permanent and complete.
  */
 import type { PrismaClient } from '@lb/db';
+import type { Deps } from '../../lib/types';
+import { MEDIA_BUCKET } from '../community/imageReview';
+import { PHOTO_BUCKET } from '../depth/service';
+import { BUCKET as TRIAL_BUCKET } from '../progression/verification';
 
 /**
  * Everything the user owns, in one JSON document (portability). Excludes shared reference data
@@ -50,11 +54,42 @@ export class AccountError extends Error {
   }
 }
 
+/** Every stored file of this account: private progress photos, post and profile photos, trial videos. */
+async function accountFiles(prisma: PrismaClient, userId: string): Promise<[bucket: string, path: string][]> {
+  const [progress, media, profile, trials] = await Promise.all([
+    prisma.progressPhoto.findMany({ where: { userId }, select: { storageKey: true } }),
+    prisma.postMedia.findMany({ where: { post: { authorId: userId } }, select: { storageKey: true } }),
+    prisma.publicProfile.findUnique({ where: { userId }, select: { photoKey: true } }),
+    prisma.trialAttempt.findMany({ where: { userId, videoKey: { not: null } }, select: { videoKey: true } }),
+  ]);
+  return [
+    ...progress.map((p): [string, string] => [PHOTO_BUCKET, p.storageKey]),
+    ...media.map((m): [string, string] => [MEDIA_BUCKET, m.storageKey]),
+    ...(profile?.photoKey ? [[MEDIA_BUCKET, profile.photoKey] as [string, string]] : []),
+    ...trials.map((t): [string, string] => [TRIAL_BUCKET, t.videoKey!]),
+  ];
+}
+
 /**
- * Deletes all of the user's data, then the auth user. Safe to retry: a second call with the
+ * Files go first, while the rows still say where they are: if storage is down nothing is deleted yet and the
+ * user can retry (files already gone count as removed).
+ */
+async function deleteFiles(prisma: PrismaClient, userId: string, storage: Deps['storage']) {
+  const remove = storage?.remove;
+  if (!remove) return;
+  const files = await accountFiles(prisma, userId);
+  for (let i = 0; i < files.length; i += 10) {
+    const done = await Promise.allSettled(files.slice(i, i + 10).map(([bucket, path]) => remove(bucket, path)));
+    if (done.some((r) => r.status === 'rejected')) throw new AccountError(502, 'some photos could not be deleted; try again');
+  }
+}
+
+/**
+ * Deletes all of the user's files and data, then the auth user. Safe to retry: a second call with the
  * data already gone still removes the auth user.
  */
-export async function deleteAccount(prisma: PrismaClient, userId: string, deleteAuthUser?: (userId: string) => Promise<void>) {
+export async function deleteAccount(prisma: PrismaClient, userId: string, deleteAuthUser?: (userId: string) => Promise<void>, storage?: Deps['storage']) {
+  await deleteFiles(prisma, userId, storage);
   await prisma.$transaction(async (tx) => {
     // rows that don't cascade from Profile
     await tx.nutritionDay.deleteMany({ where: { userId } });

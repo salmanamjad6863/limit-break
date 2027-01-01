@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { View } from 'react-native';
 import { useTheme } from '@/theme';
 import { Button, Card, Icon, Text } from '@/ui';
+import { confirmDiscard } from './confirmDiscard';
 import { lastActivityAt, useWorkoutSession, type ActiveSession } from './session';
 
 /** Stale check for the live session (docs/plans/TRAIN_REDESIGN.md §3.3): untouched for 6 h or more. */
@@ -40,7 +41,7 @@ export function StaleSessionCard({ a, finishAt, canSave }: { a: ActiveSession; f
         <Button label="Save what I did" icon="flag" onPress={() => { finish(finishAt); router.push('/workout/debrief'); }} />
       ) : null}
       <Button variant={canSave ? 'secondary' : 'primary'} icon="trash-outline" label="Discard workout"
-        onPress={() => { end(); router.dismissTo('/train'); }} />
+        onPress={() => confirmDiscard(canSave ? a : null, () => { end(); router.dismissTo('/train'); })} />
     </Card>
   );
 }

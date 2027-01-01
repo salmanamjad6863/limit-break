@@ -26,13 +26,12 @@ export function mergeTests(baselines: unknown, attempts: readonly { results: unk
   return out;
 }
 
-/** Recomputes True Stats from the DB and writes them to HunterState (SYSTEMS.md §4.3). */
-export async function recomputeStats(tx: Tx, userId: string, now = new Date()) {
-  const profile = await tx.profile.findUnique({ where: { id: userId } });
-  if (!profile) return null;
+/** True Stats from the DB (SYSTEMS.md §4.3). Reads only. */
+async function computeStats(tx: PrismaClient | Tx, userId: string, now: Date) {
   const since90 = new Date(now.getTime() - 90 * DAY);
   const since28 = new Date(now.getTime() - 28 * DAY);
-  const [weight, records, attempts, recentSets, hardSets28, sessions28, lastSession] = await Promise.all([
+  const [profile, weight, records, attempts, recentSets, hardSets28, sessions28, lastSession] = await Promise.all([
+    tx.profile.findUnique({ where: { id: userId } }),
     tx.bodyMetric.findFirst({ where: { userId, weightKg: { not: null } }, orderBy: { measuredAt: 'desc' }, select: { weightKg: true } }),
     tx.personalRecord.findMany({ where: { userId }, select: { exerciseId: true, e1rmKg: true } }),
     tx.trialAttempt.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, select: { results: true, createdAt: true } }),
@@ -41,13 +40,14 @@ export async function recomputeStats(tx: Tx, userId: string, now = new Date()) {
     tx.workoutSession.count({ where: { userId, startedAt: { gte: since28 } } }),
     tx.workoutSession.findFirst({ where: { userId }, orderBy: { startedAt: 'desc' }, select: { startedAt: true } }),
   ]);
+  if (!profile) return null;
   const bestE1rm: Record<string, number> = {};
   for (const r of records) bestE1rm[r.exerciseId] = Math.max(bestE1rm[r.exerciseId] ?? 0, r.e1rmKg);
   const done = new Set(recentSets.map((s) => s.exerciseId));
   const calisthenicsLevels = CHAINS.map((chain) => chain.reduce((lvl, id, i) => (done.has(id) ? i + 1 : lvl), 0)).filter((l) => l > 0);
   const lastData = Math.max(lastSession?.startedAt.getTime() ?? 0, attempts[0]?.createdAt.getTime() ?? 0, profile.onboardedAt?.getTime() ?? 0);
 
-  const result = computeTrueStats(
+  return computeTrueStats(
     {
       sex: (profile.sex ?? 'unspecified') as 'male' | 'female' | 'unspecified',
       ageYears: ageFrom(profile.birthDate, now),
@@ -63,23 +63,32 @@ export async function recomputeStats(tx: Tx, userId: string, now = new Date()) {
     },
     assessmentNorms,
   );
-  await tx.hunterState.update({
-    where: { userId },
-    data: { str: result.stats.STR, agi: result.stats.AGI, end: result.stats.END, vit: result.stats.VIT, spi: result.stats.SPI },
-  });
+}
+
+const statColumns = (s: { STR: number; AGI: number; END: number; VIT: number; SPI: number }) => ({ str: s.STR, agi: s.AGI, end: s.END, vit: s.VIT, spi: s.SPI });
+
+/** Recomputes True Stats and writes them to HunterState. */
+export async function recomputeStats(tx: PrismaClient | Tx, userId: string, now = new Date()) {
+  const result = await computeStats(tx, userId, now);
+  if (result) await tx.hunterState.update({ where: { userId }, data: statColumns(result.stats) });
   return result;
 }
 
 export async function getProgression(prisma: PrismaClient, userId: string): Promise<ProgressionResponse> {
   const now = new Date();
-  const [state, attempts, ledger, prs] = await Promise.all([
+  const [state, attempts, ledger, prs, breakdown] = await Promise.all([
     prisma.hunterState.findUnique({ where: { userId } }),
     prisma.trialAttempt.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 20 }),
     prisma.xpLedger.findMany({ where: { userId, createdAt: { gte: new Date(now.getTime() - 14 * DAY) } }, select: { localDate: true, amount: true } }),
     prisma.personalRecord.findMany({ where: { userId }, orderBy: { e1rmKg: 'desc' }, take: 50 }),
+    computeStats(prisma, userId, now),
   ]);
-  const breakdown = await prisma.$transaction((tx) => recomputeStats(tx, userId, now));
   if (!state || !breakdown) throw new Error('profile not onboarded');
+  // stats drift slowly with time and rest: store them only when they moved
+  const next = statColumns(breakdown.stats);
+  if ((Object.keys(next) as (keyof typeof next)[]).some((k) => Math.abs(next[k] - state[k]) > 0.01)) {
+    await prisma.hunterState.update({ where: { userId }, data: next });
+  }
   const byDay = new Map<string, number>();
   for (const l of ledger) byDay.set(l.localDate, (byDay.get(l.localDate) ?? 0) + l.amount);
   const bestPr = new Map<string, (typeof prs)[number]>();

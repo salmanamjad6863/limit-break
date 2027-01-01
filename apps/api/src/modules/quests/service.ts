@@ -41,8 +41,67 @@ function streakStateOf(s: Record<string, any>): StreakState {
   };
 }
 
-/** Resolve the streak through yesterday, create today's quests if missing, return everything for the Quests screen. */
+type QuestRow = Row & { localDate: string };
+
+function todayResponse(st: StreakState, today: string, trainingDay: boolean, rows: readonly QuestRow[]): TodayQuestsResponse {
+  const daily = toDto(rows.find((e) => e.templateId === 'daily')!);
+  const penalty = rows.find((e) => e.templateId === 'penalty');
+  return {
+    date: today,
+    trainingDay,
+    daily,
+    penalty: penalty ? toDto(penalty) : null,
+    sides: rows.filter((e) => e.kind === 'SIDE').map(toDto),
+    streak: {
+      current: displayStreak(st, { dailyDone: daily.status === 'COMPLETED', penaltyDone: penalty?.status === 'COMPLETED' }),
+      longest: Math.max(st.longest, st.streak + (daily.status === 'COMPLETED' ? 1 : 0)),
+      shields: st.shields, penaltyDate: st.penaltyDate, sickToday: rows.some((e) => e.templateId === 'sick'), sickAllowed: sickAllowed(st.sickDates, today),
+    },
+    scale: st.questScale,
+  };
+}
+
+const isTrainingDay = (p: { trainingWeekdays: number[]; daysPerWeek: number | null }, today: string) =>
+  (p.trainingWeekdays?.length ? p.trainingWeekdays : defaultWeekdays(p.daysPerWeek ?? 3)).includes(weekdayOf(today));
+
+/**
+ * Everything for the Quests screen. Most reads find the day already set up, so they are answered by three
+ * parallel reads; only the first one of a game day resolves the streak and creates the quests.
+ */
 export async function getToday(prisma: PrismaClient, userId: string, now = new Date()): Promise<TodayQuestsResponse> {
+  const ready = await readToday(prisma, userId, now);
+  if (ready) return ready;
+  try {
+    return await setUpToday(prisma, userId, now);
+  } catch (e) {
+    // a concurrent request created today's quests first
+    if (!isUniqueViolation(e)) throw e;
+    return (await readToday(prisma, userId, now)) ?? setUpToday(prisma, userId, now);
+  }
+}
+
+/** Today's quests if this game day is already set up, else null. */
+async function readToday(prisma: PrismaClient, userId: string, now: Date): Promise<TodayQuestsResponse | null> {
+  // the hunter's game date needs their timezone, but it is never more than a day from the UTC date
+  const utc = now.toISOString().slice(0, 10);
+  const [profile, state, near] = await Promise.all([
+    prisma.profile.findUnique({ where: { id: userId } }),
+    prisma.hunterState.findUnique({ where: { userId } }),
+    prisma.questInstance.findMany({ where: { userId, localDate: { gte: addDays(utc, -1), lte: addDays(utc, 1) } } }),
+  ]);
+  if (!profile || !state) throw new QuestError(404, 'profile not onboarded');
+  const today = gameDate(now, profile.timezone);
+  const yesterday = addDays(today, -1);
+  const st = streakStateOf(state);
+  if (st.lastResolved !== yesterday && gameDate(profile.onboardedAt ?? profile.createdAt, profile.timezone) <= yesterday) return null;
+  const rows = near.filter((q) => q.localDate === today);
+  if (!rows.some((q) => q.templateId === 'daily')) return null;
+  if (st.penaltyDate === yesterday && !rows.some((q) => q.templateId === 'penalty')) return null;
+  return todayResponse(st, today, isTrainingDay(profile, today), rows);
+}
+
+/** Resolve the streak through yesterday and create today's quests if missing. */
+async function setUpToday(prisma: PrismaClient, userId: string, now: Date): Promise<TodayQuestsResponse> {
   return prisma.$transaction(async (tx) => {
     const profile = await tx.profile.findUnique({ where: { id: userId } });
     let state = await tx.hunterState.findUnique({ where: { userId } });
@@ -77,8 +136,7 @@ export async function getToday(prisma: PrismaClient, userId: string, now = new D
     const st = streakStateOf(state);
 
     // 2. today's quests
-    const weekdays = profile.trainingWeekdays?.length ? profile.trainingWeekdays : defaultWeekdays(profile.daysPerWeek ?? 3);
-    const trainingDay = weekdays.includes(weekdayOf(today));
+    const trainingDay = isTrainingDay(profile, today);
     const attempts = await tx.trialAttempt.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, select: { results: true } });
     const slots = generateDailyQuest({
       baselines: mergeTests(profile.baselines, attempts), experience: (profile.experience ?? 'beginner') as 'beginner',
@@ -98,22 +156,7 @@ export async function getToday(prisma: PrismaClient, userId: string, now = new D
         existing.push(created);
       }
     }
-    const daily = toDto(existing.find((e) => e.templateId === 'daily')!);
-    const penalty = existing.find((e) => e.templateId === 'penalty');
-    const sick = existing.some((e) => e.templateId === 'sick');
-    return {
-      date: today,
-      trainingDay,
-      daily,
-      penalty: penalty ? toDto(penalty) : null,
-      sides: existing.filter((e) => e.kind === 'SIDE').map(toDto),
-      streak: {
-        current: displayStreak(st, { dailyDone: daily.status === 'COMPLETED', penaltyDone: penalty?.status === 'COMPLETED' }),
-        longest: Math.max(st.longest, st.streak + (daily.status === 'COMPLETED' ? 1 : 0)),
-        shields: st.shields, penaltyDate: st.penaltyDate, sickToday: sick, sickAllowed: sickAllowed(st.sickDates, today),
-      },
-      scale: st.questScale,
-    };
+    return todayResponse(st, today, trainingDay, existing);
   });
 }
 
@@ -232,11 +275,13 @@ export async function getBoss(prisma: PrismaClient, userId: string, now = new Da
   const weekStart = mondayOf(today);
   const elapsed = (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${weekStart}T00:00:00Z`)) / 86_400_000 + 1;
   const metrics = async (from: string, to: string) => {
-    const sessions = await prisma.workoutSession.findMany({ where: { userId, localDate: { gte: from, lte: to } }, select: { id: true, cardioMinutes: true } });
+    const [sessions, questDays] = await Promise.all([
+      prisma.workoutSession.findMany({ where: { userId, localDate: { gte: from, lte: to } }, select: { id: true, cardioMinutes: true } }),
+      prisma.questInstance.count({ where: { userId, kind: 'DAILY', status: 'COMPLETED', templateId: 'daily', localDate: { gte: from, lte: to } } }),
+    ]);
     const sets = sessions.length
       ? await prisma.workoutSet.findMany({ where: { sessionId: { in: sessions.map((s) => s.id) }, isWarmup: false }, select: { reps: true, weightKg: true } })
       : [];
-    const questDays = await prisma.questInstance.count({ where: { userId, kind: 'DAILY', status: 'COMPLETED', templateId: 'daily', localDate: { gte: from, lte: to } } });
     return {
       hardSets: sets.length,
       volumeKg: Math.round(sets.reduce((v, s) => v + (s.weightKg ?? 0) * (s.reps ?? 0), 0)),
@@ -244,14 +289,16 @@ export async function getBoss(prisma: PrismaClient, userId: string, now = new Da
       questDays,
     };
   };
-  const current = await metrics(weekStart, today);
   const pastStart = addDays(weekStart, -28);
-  const past = await metrics(pastStart, addDays(pastStart, elapsed - 1));
+  const [current, past, claim] = await Promise.all([
+    metrics(weekStart, today),
+    metrics(pastStart, addDays(pastStart, elapsed - 1)),
+    prisma.questInstance.findFirst({ where: { userId, templateId: 'boss', localDate: weekStart } }),
+  ]);
   const hasPast = past.hardSets + past.volumeKg + past.cardioMin + past.questDays > 0;
   const planned = { hardSets: Math.round(((profile.daysPerWeek ?? 3) * 15 * elapsed) / 7), volumeKg: 0, cardioMin: 0, questDays: elapsed };
   const r = shadowBoss({ current, past: hasPast ? past : null, planned, heroClass: (profile.heroClass ?? 'HYBRID') as HeroClass, experience: (profile.experience ?? 'beginner') as 'beginner' });
-  const claimed = !!(await prisma.questInstance.findFirst({ where: { userId, templateId: 'boss', localDate: weekStart } }));
-  return { weekStart, ...r, claimed, current, past: hasPast ? past : null };
+  return { weekStart, ...r, claimed: !!claim, current, past: hasPast ? past : null };
 }
 
 /** Claims the weekly boss once it's defeated (+150 XP, once per week). */

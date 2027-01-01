@@ -5,7 +5,8 @@ import { progressionKeys, useLocalHunter } from '@/features/progression';
 import { useSession } from '@/features/session';
 import { track } from '@/lib/analytics';
 import { api, unwrap } from '@/lib/api';
-import { cancelDailyQuestReminder, scheduleDailyQuestReminder, scheduleWorkoutReminders } from '@/lib/notifications';
+import { ONLINE_ONLY } from '@/lib/query';
+import { cancelDailyQuestReminder, ensureRemindersAllowed, scheduleDailyQuestReminder, scheduleWorkoutReminders } from '@/lib/notifications';
 import { setWorkoutRemindersOn } from './reminders';
 
 export { setWorkoutRemindersOn, workoutRemindersOn } from './reminders';
@@ -20,6 +21,7 @@ export function useUpdateIdentity() {
   const status = useSession((s) => s.status);
   const qc = useQueryClient();
   return useMutation({
+    ...ONLINE_ONLY,
     mutationFn: async (input: IdentityInput) => {
       if (status === 'signedIn') {
         const me = await unwrap<MeResponse>(await api.me.identity.$put({ json: input }));
@@ -45,9 +47,11 @@ type NotificationsVars = NotificationSettingsInput & { workoutReminders: boolean
 
 /** Device reminders follow the new settings; never fails the save (best effort, like before). */
 async function rescheduleReminders(input: NotificationsVars, name: string) {
+  const slots = input.workoutReminders && input.workoutTime ? reminderSlots(input.weekdays, input.workoutTime) : [];
+  // the phone refuses to schedule anything before permission is given
+  if (input.notificationsOptIn || slots.length) await ensureRemindersAllowed();
   if (input.notificationsOptIn) await scheduleDailyQuestReminder(input.questTime, name).catch(() => {});
   else await cancelDailyQuestReminder().catch(() => {});
-  const slots = input.workoutReminders && input.workoutTime ? reminderSlots(input.weekdays, input.workoutTime) : [];
   await scheduleWorkoutReminders(slots, input.workoutName).catch(() => {});
 }
 
@@ -55,8 +59,8 @@ export function useUpdateNotifications() {
   const status = useSession((s) => s.status);
   const qc = useQueryClient();
   return useMutation({
+    ...ONLINE_ONLY,
     mutationFn: async (input: NotificationsVars) => {
-      setWorkoutRemindersOn(input.workoutReminders);
       if (status === 'signedIn') {
         const me = await unwrap<MeResponse>(await api.me.notifications.$put({ json: { notificationsOptIn: input.notificationsOptIn, questTime: input.questTime } }));
         applyMe(qc, me);
@@ -64,6 +68,7 @@ export function useUpdateNotifications() {
         const me = useLocalHunter.getState().me;
         if (me) useLocalHunter.getState().setMe({ ...me, notificationsOptIn: input.notificationsOptIn, questTime: input.questTime });
       }
+      setWorkoutRemindersOn(input.workoutReminders);
       const name = (status === 'signedIn' ? (qc.getQueryData<MeResponse>(progressionKeys.me())?.hunterName) : useLocalHunter.getState().me?.hunterName) ?? 'Hunter';
       // scheduling is device-local and already swallows its errors: don't hold the save (or the UI) on it
       void rescheduleReminders(input, name);
