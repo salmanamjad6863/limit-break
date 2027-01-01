@@ -1,8 +1,6 @@
-import type { BossResponse } from '@lb/contracts';
-import { addDays, gameDate, shadowBoss, type BossMetrics, type HeroClass } from '@lb/engine';
-import type { TrainingProfile } from '@lb/contracts';
+import type { BossResponse, TrainingProfile } from '@lb/contracts';
+import { addDays, gameDate, shadowBoss, type BossMetrics, type HeroClass, type DayRecord } from '@lb/engine';
 import type { CompletedWorkout } from '@/features/training/store';
-import type { DayRecord } from '@lb/engine';
 
 const mondayOf = (iso: string) => addDays(iso, -((new Date(`${iso}T12:00:00Z`).getUTCDay() + 6) % 7));
 

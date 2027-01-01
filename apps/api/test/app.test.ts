@@ -4,6 +4,8 @@ import { createApp } from '../src/app';
 
 const fakePrisma = {
   profile: { findUnique: async () => null },
+  hunterState: { findUnique: async () => null },
+  bodyMetric: { findFirst: async () => null },
   entitlement: { findFirst: async () => null },
 } as unknown as PrismaClient;
 
@@ -54,7 +56,7 @@ describe('onboarding', () => {
         upsert: (a: any) => ((calls.profile = a), a),
         findUnique: async () => ({ onboardedAt: new Date(), hunterName: 'Ren', heroId: 'ren', heroClass: 'HYBRID', state: null }),
       },
-      hunterState: { upsert: (a: any) => ((calls.state = a), a) },
+      hunterState: { upsert: (a: any) => ((calls.state = a), a), findUnique: async () => null },
       bodyMetric: { create: (a: any) => ((calls.weight = a), a), findFirst: async () => ({ weightKg: 80 }) },
       $transaction: async (ops: unknown[]) => ops,
       entitlement: { findFirst: async () => null },

@@ -57,9 +57,12 @@ export async function finishWorkout(prisma: PrismaClient, userId: string, input:
   try {
     const res = await finishWorkoutTx(prisma, userId, input);
     // a fresh finish that earned XP feeds this week's duels, raid and league (best-effort, never fails the workout)
-    if (!res.duplicate && res.granted > 0) {
-      const row = await prisma.workoutSession.findUnique({ where: { id: input.id }, select: { localDate: true } });
-      if (row) await onWeeklyXp(prisma, userId, row.localDate, res.granted);
+    if (!res.duplicate) {
+      // after the commit, side by side: both heal on the next read, so neither may fail (or slow) a saved workout
+      await Promise.all([
+        recomputeStats(prisma, userId).catch((e) => console.error('stats recompute failed', e)),
+        res.granted > 0 ? weeklyXpFor(prisma, userId, input.id, res.granted) : null,
+      ]);
     }
     return res;
   } catch (e) {
@@ -74,23 +77,28 @@ export async function finishWorkout(prisma: PrismaClient, userId: string, input:
 /** Remote Supabase (Tokyo) + recomputeStats regularly needs more than Prisma's 5 s default. */
 const TX = { maxWait: 10_000, timeout: 20_000 } as const;
 
+async function weeklyXpFor(prisma: PrismaClient, userId: string, workoutId: string, granted: number) {
+  const row = await prisma.workoutSession.findUnique({ where: { id: workoutId }, select: { localDate: true } });
+  if (row) await onWeeklyXp(prisma, userId, row.localDate, granted);
+}
+
 async function finishWorkoutTx(prisma: PrismaClient, userId: string, input: FinishWorkoutInput): Promise<FinishWorkoutResponse> {
+  // read together before the transaction (inside it, every query waits for the one before)
+  const [profile, bodyweightKg, records] = await Promise.all([
+    prisma.profile.findUnique({ where: { id: userId }, select: { timezone: true } }),
+    bodyweight(prisma, userId),
+    prisma.personalRecord.findMany({ where: { userId }, select: { exerciseId: true, e1rmKg: true } }),
+  ]);
   return prisma.$transaction(async (tx) => {
     const existing = await tx.event.findUnique({ where: { id: input.id } });
     if (existing && existing.userId !== userId) throw new WorkoutError(409, 'workout id already used');
     if (existing) return { ...(existing.payload as unknown as FinishWorkoutResponse), duplicate: true };
     const times = checkFinishTimes(input);
 
-    const profile = await tx.profile.findUnique({ where: { id: userId }, select: { timezone: true } });
     const state = await tx.hunterState.findUnique({ where: { userId } });
     if (!profile || !state) throw new Error('profile not onboarded');
-    const weight = await tx.bodyMetric.findFirst({
-      where: { userId, weightKg: { not: null } }, orderBy: { measuredAt: 'desc' }, select: { weightKg: true },
-    });
-    const bodyweightKg = weight?.weightKg ?? 75;
     const localDate = gameDate(times.finishedAt, profile.timezone);
 
-    const records = await tx.personalRecord.findMany({ where: { userId }, select: { exerciseId: true, e1rmKg: true } });
     const bestE1rm: Record<string, number> = {};
     for (const r of records) bestE1rm[r.exerciseId] = Math.max(bestE1rm[r.exerciseId] ?? 0, r.e1rmKg);
 
@@ -162,7 +170,6 @@ async function finishWorkoutTx(prisma: PrismaClient, userId: string, input: Fini
     });
     // Avatar Forge: program (and other finished) sessions mint Essence — cosmetic only, daily-capped (docs/AVATAR.md).
     await grantEssence(tx, { userId, eventId: input.id, localDate, amount: ESSENCE_WORKOUT, reason: 'workout' }).catch(() => null);
-    await recomputeStats(tx, userId);
     return response;
   }, TX);
 }
@@ -172,7 +179,7 @@ type SessionRow = Awaited<ReturnType<PrismaClient['workoutSession']['findMany']>
   sets: Awaited<ReturnType<PrismaClient['workoutSet']['findMany']>>;
 };
 
-async function bodyweight(tx: Tx, userId: string) {
+async function bodyweight(tx: PrismaClient | Tx, userId: string) {
   const w = await tx.bodyMetric.findFirst({ where: { userId, weightKg: { not: null } }, orderBy: { measuredAt: 'desc' }, select: { weightKg: true } });
   return w?.weightKg ?? 75;
 }
@@ -208,14 +215,20 @@ async function prsFor(prisma: PrismaClient | Tx, userId: string, setIds: string[
   return out;
 }
 
-/** History list, newest first (cursor = the oldest date already shown). */
-export async function listWorkouts(prisma: PrismaClient, userId: string, before?: string, limit = 30): Promise<WorkoutSummaryDto[]> {
-  const rows = (await prisma.workoutSession.findMany({
+/**
+ * History list, newest first. The cursor is a date (`before` = the oldest date already shown), so a page always
+ * ends on a whole day: a day that doesn't fit is left for the next page instead of losing its other sessions.
+ */
+export async function listWorkouts(prisma: PrismaClient, userId: string, before?: string, limit = 30): Promise<{ workouts: WorkoutSummaryDto[]; more: boolean }> {
+  const found = (await prisma.workoutSession.findMany({
     where: { userId, ...(before ? { localDate: { lt: before } } : {}) },
-    orderBy: [{ localDate: 'desc' }, { startedAt: 'desc' }], take: limit, include: { sets: true },
+    orderBy: [{ localDate: 'desc' }, { startedAt: 'desc' }], take: limit + 1, include: { sets: true },
   })) as SessionRow[];
+  const more = found.length > limit;
+  const whole = more ? found.filter((r) => r.localDate !== found[limit]!.localDate) : found;
+  const rows = whole.length ? whole : found.slice(0, limit);
   const prs = await prsFor(prisma, userId, rows.flatMap((r) => r.sets.map((x) => x.id)));
-  return rows.map((r) => summarize(r, r.sets.flatMap((x) => prs.get(x.id) ?? [])));
+  return { workouts: rows.map((r) => summarize(r, r.sets.flatMap((x) => prs.get(x.id) ?? []))), more };
 }
 
 async function ownSession(prisma: PrismaClient | Tx, userId: string, id: string): Promise<SessionRow> {

@@ -1,11 +1,14 @@
 import type { FinishWorkoutInput, FinishWorkoutResponse, Reward } from '@lb/contracts';
+import { refreshAchievements } from '@/features/achievements/api';
 import { computeWorkoutRewards, gameDate, rpeZone, type FinishedSet } from '@lb/engine';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCelebrations } from '@/features/celebrations';
+import { syncWorkoutToHealth } from '@/features/health';
 import { applyLocalXp, chainLevelsFrom, progressionKeys, useLocalHunter, useMe, useProgress } from '@/features/progression';
 import { useSession as useAuthSession } from '@/features/session';
 import { api, unwrap } from '@/lib/api';
 import { exerciseById } from './catalog';
+import { historyKeys } from './history';
 import { useTrainingProfile } from './profile';
 import type { ActiveSession } from './session';
 import { useTraining, type CompletedWorkout } from './store';
@@ -74,6 +77,8 @@ export function useFinishWorkout() {
         prs = res.prs;
         rewards = res.rewards;
         qc.invalidateQueries({ queryKey: progressionKeys.me() });
+        qc.invalidateQueries({ queryKey: historyKeys.all });
+        qc.invalidateQueries({ queryKey: ['quests', 'boss'] }); // sets, volume and cardio hit the weekly boss
       } else if (me?.state) {
         const next = applyLocalXp(me.state, local.newXp);
         setLocal({ ...me, state: next.state });
@@ -105,8 +110,10 @@ export function useFinishWorkout() {
       useProgress.getState().bumpCalLevels(chainLevelsFrom(working.filter((s) => (s.reps ?? 0) >= 5).map((s) => s.exerciseId)));
       qc.invalidateQueries({ queryKey: progressionKeys.all });
       t.addXp(date, granted);
+      syncWorkoutToHealth({ startedAt: input.startedAt, finishedAt: input.finishedAt, name: session.name });
 
       enqueue(rewards as Reward[]);
+      refreshAchievements();
       track({ event: 'workout_finished', kind: session.kind === 'quick' ? 'quick' : 'program', minutes_bucket: minutesBucket(minutes), working_sets: working.length, prs: prs.length });
       const lvl = (rewards as Reward[]).find((r) => r.type === 'levelUp') as Extract<Reward, { type: 'levelUp' }> | undefined;
       return {

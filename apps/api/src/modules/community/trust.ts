@@ -13,6 +13,8 @@ export interface TrustInput {
   upheldReports: number;
   handle: string | null;
   isPublic: boolean;
+  /** dev/test only (COMMUNITY_TRUST_FLOOR): lifts everyone to at least this level */
+  trustFloor?: number;
   now?: Date;
 }
 
@@ -38,6 +40,7 @@ export function trustLevel(t: TrustInput): TrustLevel {
   if (lvl >= 1 && ageDays >= 14 && t.level >= 10) lvl = 2;
   if (lvl >= 2 && ageDays >= 60 && t.level >= 25) lvl = 3;
   if (t.upheldReports > 0) lvl = Math.max(0, lvl - 1);
+  if (t.trustFloor) lvl = Math.max(lvl, Math.min(3, t.trustFloor));
   return lvl as TrustLevel;
 }
 

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { View } from 'react-native';
+import { Alert, View } from 'react-native';
 import { useSession } from '@/features/session';
 import { useAnalyticsConsent } from '@/lib/analytics';
 import { env } from '@/lib/env';
@@ -53,17 +53,24 @@ export function AccountSection() {
               <Button variant="ghost" size="md" label="Cancel" onPress={() => setConfirmOut(false)} />
             </>
           )}
-          <Button variant="ghost" size="md" icon="phone-portrait-outline" label="Sign out of all devices" loading={signOutEverywhere.isPending} onPress={() => signOutEverywhere.mutate()} />
+          <Button variant="ghost" size="md" icon="phone-portrait-outline" label="Sign out of all devices" loading={signOutEverywhere.isPending}
+            onPress={() => Alert.alert('Sign out of all devices?', unsynced()
+              ? 'Some changes haven’t synced yet and will be lost. You’ll need your email code to sign in again on every device.'
+              : 'You’ll need your email code to sign in again on every device, this phone included.', [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Sign out everywhere', style: 'destructive', onPress: () => signOutEverywhere.mutate() },
+            ])} />
+          {signOutHere.isError ? <Text variant="caption" color={c.warning}>{(signOutHere.error as Error).message}</Text> : null}
           {signOutEverywhere.isError ? <Text variant="caption" color={c.warning}>{(signOutEverywhere.error as Error).message}</Text> : null}
         </View>
       ) : null}
       {!open ? (
-        <Button variant="ghost" size="md" icon="trash-outline" label="Delete account" onPress={() => setOpen(true)} />
+        <Button variant="ghost" destructive size="md" icon="trash-outline" label="Delete account" onPress={() => setOpen(true)} />
       ) : (
         <View style={{ gap: spacing[2] }}>
-          <Text variant="callout" color={c.danger}>This permanently deletes your account and everything in it: workouts, nutrition, ranks, XP and titles. It can’t be undone.</Text>
+          <Text variant="callout" color={c.danger}>This permanently deletes your account and everything in it: workouts, nutrition, photos, ranks, XP and titles. It can’t be undone.</Text>
           <TextField label="Type DELETE to confirm" value={typed} onChangeText={setTyped} autoCapitalize="characters" autoCorrect={false} />
-          <Button size="md" icon="trash" label="Delete my account forever" disabled={typed.trim() !== 'DELETE'} loading={deleteAccount.isPending} onPress={() => deleteAccount.mutate()} />
+          <Button variant="secondary" destructive size="md" icon="trash" label="Delete my account forever" disabled={typed.trim() !== 'DELETE'} loading={deleteAccount.isPending} onPress={() => deleteAccount.mutate()} />
           <Button variant="ghost" size="md" label="Cancel" onPress={() => { setOpen(false); setTyped(''); }} />
           {deleteAccount.isError ? <Text variant="caption" color={c.warning}>Couldn’t finish. Your request is safe to retry.</Text> : null}
         </View>

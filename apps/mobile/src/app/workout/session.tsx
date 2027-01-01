@@ -1,6 +1,6 @@
 import { Redirect, router } from 'expo-router';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { endRestActivity, startRestActivity, updateRestActivity, useGymMode } from '@/features/depth';
 import { haptics } from '@/lib/haptics';
@@ -16,15 +16,18 @@ import {
   useTraining,
   useWorkoutSession,
 } from '@/features/training';
+import { confirmDiscard } from '@/features/training/confirmDiscard';
 import { LogView } from '@/features/training/LogView';
+import { suggestSet } from '@/features/training/session';
+import { scheduleRestAlert } from '@/lib/notifications';
 import { ExerciseMedia } from '@/features/visuals';
-import { mmss, ROLE_LABEL } from '@/features/training/format';
+import { ROLE_LABEL } from '@/features/training/format';
 import { SetRow } from '@/features/training/SetRow';
+import { ElapsedPill, RestRing, useNow } from '@/features/training/SessionClocks';
 import { useHistoryActions } from '@/features/training/history';
 import { TextField } from '@/ui/form';
 import { useTheme } from '@/theme';
 import { Button, Card, Icon, Page, Pill, PressableScale, Text } from '@/ui';
-import { Ring } from '@/ui/fx';
 import { usePainFlags } from '@/features/training/sync';
 
 export default function WorkoutSession() {
@@ -32,6 +35,8 @@ export default function WorkoutSession() {
   const gymMode = useGymMode((s) => s.enabled);
   const active = useWorkoutSession((s) => s.active);
   const logSet = useWorkoutSession((s) => s.logSet);
+  const editSet = useWorkoutSession((s) => s.editSet);
+  const undoLast = useWorkoutSession((s) => s.undoLast);
   const go = useWorkoutSession((s) => s.go);
   const swap = useWorkoutSession((s) => s.swap);
   const startRest = useWorkoutSession((s) => s.startRest);
@@ -44,7 +49,6 @@ export default function WorkoutSession() {
   const ctx = usePersonalContext();
   const lastSet = useTraining((s) => s.lastSet);
   const { flagPain } = usePainFlags();
-  const [now, setNow] = useState(() => Date.now());
   const [showHow, setShowHow] = useState(false);
   const [sheet, setSheet] = useState<'none' | 'swap' | 'pain' | 'exit' | 'note' | 'add'>('none');
   const [addQuery, setAddQuery] = useState('');
@@ -52,20 +56,21 @@ export default function WorkoutSession() {
   const { setNote } = useHistoryActions();
   const [noteDraft, setNoteDraft] = useState('');
 
+  // end of rest: one timeout at restUntil (no per-tick re-render of this screen)
+  const restUntil = active?.restUntil;
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(id);
-  }, []);
-  useEffect(() => {
-    if (active?.restUntil && now >= active.restUntil) {
+    if (!restUntil) return;
+    const id = setTimeout(() => {
       haptics.success();
       clearRest();
-    }
-  }, [now, active?.restUntil, clearRest]);
+    }, Math.max(0, restUntil - Date.now()));
+    return () => clearTimeout(id);
+  }, [restUntil, clearRest]);
 
+  const hasActive = !!active;
   // Gym Mode: keep the screen awake for the whole session (SYSTEMS.md §6.3).
   useEffect(() => {
-    if (!gymMode || !active) return;
+    if (!gymMode || !hasActive) return;
     const tag = 'lb-gym';
     let on = false;
     let gone = false;
@@ -79,32 +84,56 @@ export default function WorkoutSession() {
       gone = true;
       if (on) deactivateKeepAwake(tag).catch(() => {});
     };
-  }, [gymMode, active]);
+  }, [gymMode, hasActive]);
 
-  // Live Activity / ongoing rest notification hook (no-op until native rebuild).
-  const restingNow = !!(active?.restUntil && active.restUntil > now);
-  const restLeftNow = restingNow && active ? Math.ceil((active.restUntil! - now) / 1000) : 0;
-  useEffect(() => {
-    if (!active) return;
-    if (!restingNow) {
-      void endRestActivity();
-      return;
-    }
-    const i = active.current;
-    const pe = active.exercises[i]!;
-    const ex = exerciseById.get(pe.exerciseId);
-    const logs = active.logs[i] ?? [];
-    const exerciseDone = logs.length >= pe.sets.length;
-    const isLast = i === active.exercises.length - 1;
-    const nextLabel = exerciseDone
-      ? isLast
-        ? 'Finish workout'
-        : exerciseName(active.exercises[i + 1]!.exerciseId)
-      : `${ex?.name ?? 'Exercise'} · ${setLabel(pe.sets, logs.length)}`;
-    const payload = { exerciseName: ex?.name ?? 'Rest', secondsLeft: restLeftNow, upNext: nextLabel };
-    void startRestActivity(payload);
-    void updateRestActivity(payload);
-  }, [active, restingNow, restLeftNow]);
+  // a rest that had already run out when the screen mounted (restored session) never counts as resting
+  const [mountedAt] = useState(() => Date.now());
+
+  /** log a set (either view), then rest: shorter after warm-ups, capped between exercises.
+   *  Reads the session at event time so the callback stays stable (memoized SetRows). */
+  const logAndRest = useCallback((k: number, setIndex: number, e: LogEntry) => {
+    const a = useWorkoutSession.getState().active;
+    if (!a) return;
+    const x = a.exercises[k]!;
+    const planned = x.sets[setIndex]!;
+    if (k !== a.current) go(k);
+    logSet(k, { setIndex, isWarmup: planned.kind === 'warmup', ...e });
+    const finishedExercise = setIndex === x.sets.length - 1;
+    const lastExercise = k === a.exercises.length - 1;
+    if (!finishedExercise) startRest(planned.kind === 'warmup' ? 60 : x.restSeconds);
+    else if (!lastExercise) startRest(Math.min(x.restSeconds, 120));
+  }, [go, logSet, startRest]);
+  const curIndex = active?.current ?? 0;
+  const curSetCount = active?.exercises[curIndex]?.sets.length ?? 0;
+  const setLoggers = useMemo(
+    () =>
+      Array.from({ length: curSetCount }, (_, k) => (e: LogEntry) => {
+        haptics.press();
+        logAndRest(curIndex, k, e);
+      }),
+    [curIndex, curSetCount, logAndRest],
+  );
+
+  const setEditors = useMemo(
+    () => Array.from({ length: curSetCount }, (_, k) => (e: LogEntry) => editSet(curIndex, k, e)),
+    [curIndex, curSetCount, editSet],
+  );
+  const undoCurrent = useCallback(() => undoLast(curIndex), [curIndex, undoLast]);
+  const openSwap = useCallback((k: number) => {
+    if (k !== useWorkoutSession.getState().active?.current) go(k);
+    setSheet('swap');
+  }, [go]);
+
+  const exercisesForAdd = active?.exercises;
+  const addCandidates = useMemo(() => {
+    if (sheet !== 'add' || !exercisesForAdd) return [];
+    const usedIds = new Set(exercisesForAdd.map((x) => x.exerciseId));
+    const q = addQuery.trim().toLowerCase();
+    return catalog
+      .filter((e) => !usedIds.has(e.id) && canPerform(e, ctx))
+      .filter((e) => !q || e.name.toLowerCase().includes(q))
+      .slice(0, 40);
+  }, [sheet, exercisesForAdd, ctx, addQuery]);
 
   if (!active) return <Redirect href="/train" />;
 
@@ -118,6 +147,7 @@ export default function WorkoutSession() {
         </PressableScale>
       </View>}>
         <StaleSessionCard a={stale.active} finishAt={stale.finishAt} canSave={stale.canSave} />
+        <RestLiveActivity active={active} />
       </Page>
     );
   }
@@ -129,9 +159,8 @@ export default function WorkoutSession() {
   const nextSetIndex = logs.length;
   const exerciseDone = nextSetIndex >= pe.sets.length;
   const isLast = i === active.exercises.length - 1;
-  const elapsed = Math.floor((now - Date.parse(active.startedAt)) / 1000);
-  const resting = active.restUntil != null && active.restUntil > now;
-  const restLeft = resting ? Math.ceil((active.restUntil! - now) / 1000) : 0;
+  // expiry is handled by the timeout above (clearRest), so a set restUntil means "resting"
+  const resting = active.restUntil != null && active.restUntil > mountedAt;
   const bodyweight = ex.loadType === 'bodyweight' || ex.loadType === 'none';
   const workingIdx = (k: number) =>
     pe.sets.slice(0, k + 1).filter((s) => s.kind === 'working').length;
@@ -139,37 +168,19 @@ export default function WorkoutSession() {
     (x, k) => (active.logs[k]?.length ?? 0) >= x.sets.length,
   ).length;
 
-  const upNext = exerciseDone
-    ? isLast
-      ? 'Finish workout'
-      : exerciseName(active.exercises[i + 1]!.exerciseId)
-    : `${ex.name} · ${setLabel(pe.sets, nextSetIndex)}`;
+  const upNext = upNextLabel(active);
   const upNextId = exerciseDone ? (isLast ? null : active.exercises[i + 1]!.exerciseId) : ex.id;
+  // an exercise already in this workout is not an alternative; a finished one has nothing left to swap
+  const alternatives = exerciseDone ? [] : pe.alternatives.filter((id) => !active.exercises.some((x) => x.exerciseId === id));
   const view = active.view ?? 'guided';
   const totalSets = active.exercises.reduce((n, x) => n + x.sets.length, 0);
   const loggedSets = Object.values(active.logs).reduce((n, l) => n + l.length, 0);
 
-  /** log a set (either view), then rest: shorter after warm-ups, capped between exercises */
-  const logAndRest = (k: number, setIndex: number, e: { reps: number | null; loadKg: number | null; rir: number | null; durationS: number | null; setType?: 'normal' | 'drop' | 'failure' }) => {
-    const x = active.exercises[k]!;
-    const planned = x.sets[setIndex]!;
-    if (k !== i) go(k);
-    logSet(k, { setIndex, isWarmup: planned.kind === 'warmup', ...e });
-    const finishedExercise = setIndex === x.sets.length - 1;
-    const lastExercise = k === active.exercises.length - 1;
-    if (!finishedExercise) startRest(planned.kind === 'warmup' ? 60 : x.restSeconds);
-    else if (!lastExercise) startRest(Math.min(x.restSeconds, 120));
-  };
   const swapTo = (id: string) => {
     const next = exerciseById.get(id);
     const firstWorking = pe.sets.find((x) => x.kind === 'working') ?? pe.sets[0];
     swap(i, id, next && firstWorking ? startingLoad(next, firstWorking, ctx) : null);
   };
-  const usedIds = new Set(active.exercises.map((x) => x.exerciseId));
-  const addCandidates = catalog
-    .filter((e) => !usedIds.has(e.id) && canPerform(e, ctx))
-    .filter((e) => !addQuery.trim() || e.name.toLowerCase().includes(addQuery.trim().toLowerCase()))
-    .slice(0, 40);
   const addToSession = (id: string) => {
     const next = exerciseById.get(id);
     const load = next ? startingLoad(next, { reps: [8, 12], rir: 2 }, ctx) : null;
@@ -181,6 +192,7 @@ export default function WorkoutSession() {
   const finishButton = (
     <Button
       size="md"
+      variant={doneCount === active.exercises.length ? 'primary' : 'secondary'}
       icon="flag"
       label={doneCount === active.exercises.length ? 'Finish' : 'Finish early'}
       onPress={() => router.replace('/workout/flow?kind=cooldown')}
@@ -189,16 +201,7 @@ export default function WorkoutSession() {
   const restCard = (compact: boolean) => (
     <Card tint={c.accent}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[4] }}>
-        <Ring
-          ratio={restLeft / Math.max(1, active.restTotal || restLeft)}
-          size={compact ? 56 : gymMode ? 112 : 84}
-          stroke={compact ? 6 : gymMode ? 10 : 8}
-          color={c.accent}
-        >
-          <Text variant="stat" style={{ fontSize: compact ? 15 : gymMode ? 28 : 22, lineHeight: compact ? 18 : gymMode ? 32 : 26 }}>
-            {mmss(restLeft)}
-          </Text>
-        </Ring>
+        <RestRing restUntil={active.restUntil ?? 0} restTotal={active.restTotal} compact={compact} gymMode={gymMode} />
         <View style={{ flex: 1, gap: 2 }}>
           <Text variant="label" color={c.accentGlow}>Rest</Text>
           <Text variant="caption" muted>Up next</Text>
@@ -208,7 +211,11 @@ export default function WorkoutSession() {
       </View>
       <View style={{ flexDirection: 'row', gap: spacing[2] }}>
         <View style={{ flex: 1 }}>
-          <Button variant="secondary" size="md" label="+30 s" onPress={() => startRest(restLeft + 30)} />
+          <Button variant="secondary" size="md" label="+30 s" onPress={() => {
+            const t = Date.now();
+            const left = active.restUntil != null && active.restUntil > t ? Math.ceil((active.restUntil - t) / 1000) : 0;
+            startRest(left + 30);
+          }} />
         </View>
         <View style={{ flex: 1 }}>
           <Button variant="secondary" size="md" label="Skip rest" onPress={clearRest} />
@@ -249,7 +256,7 @@ export default function WorkoutSession() {
                 >{view === 'log' ? `${loggedSets} of ${totalSets} sets` : `Exercise ${i + 1} of ${active.exercises.length}`}</Text>
               </View>
               {gymMode ? <Pill icon="phone-landscape-outline" label="Gym" color={c.mana} /> : null}
-              <Pill icon="time-outline" label={mmss(elapsed)} />
+              <ElapsedPill startedAt={active.startedAt} />
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[3] }}>
             <View style={{ flex: 1, flexDirection: 'row', gap: 4 }}>
@@ -314,8 +321,8 @@ export default function WorkoutSession() {
           </View>
         ) : null}
         {view === 'log' ? (
-          <LogView active={active} lastSet={lastSet} notes={notes} onLog={logAndRest} onAddSet={addSet}
-            onSwap={(k) => { if (k !== i) go(k); setSheet('swap'); }}
+          <LogView active={active} lastSet={lastSet} notes={notes} onLog={logAndRest} onEdit={editSet} onUndo={undoLast} onAddSet={addSet}
+            onSwap={openSwap}
             onAddExercise={() => { setAddQuery(''); setSheet('add'); }} />
         ) : (
         <>
@@ -373,7 +380,7 @@ export default function WorkoutSession() {
             </View>
           ) : null}
           <View style={{ flexDirection: 'row', gap: spacing[2], flexWrap: 'wrap' }}>
-            <Chip icon="swap-horizontal" label="Swap" onPress={() => setSheet('swap')} />
+            {exerciseDone ? null : <Chip icon="swap-horizontal" label="Swap" onPress={() => setSheet('swap')} />}
             <Chip icon="medkit-outline" label="This hurts" onPress={() => setSheet('pain')} />
             <Chip icon="create-outline" label="Note" onPress={() => { setNoteDraft(notes[ex.id] ?? ''); setSheet('note'); }} />
             <Chip
@@ -411,7 +418,7 @@ export default function WorkoutSession() {
         <View style={{ gap: spacing[2] }}>
           {pe.sets.map((s, k) => (
             <SetRow
-              key={`${pe.exerciseId}-${k}`}
+              key={`${i}-${pe.exerciseId}-${k}`}
               index={k}
               label={s.kind === 'warmup' ? `W${k + 1}` : String(workingIdx(k))}
               planned={s}
@@ -420,13 +427,13 @@ export default function WorkoutSession() {
               loadType={ex.loadType}
               bodyweight={bodyweight}
               unilateral={ex.unilateral}
+              suggestReps={suggestSet(s, logs, lastSet[ex.id]).reps}
               defaultReps={lastSet[ex.id]?.reps ?? null}
               defaultLoad={lastSet[ex.id]?.loadKg ?? null}
               large={gymMode}
-              onLog={(e) => {
-                haptics.press();
-                logAndRest(i, k, e);
-              }}
+              onLog={setLoggers[k]!}
+              onEdit={setEditors[k]!}
+              onRemove={k === nextSetIndex - 1 ? undoCurrent : undefined}
             />
           ))}
         </View>
@@ -447,6 +454,7 @@ export default function WorkoutSession() {
         </>
         )}
       </Page>
+      <RestLiveActivity active={active} />
       {sheet !== 'none' ? (
         // the exercise picker sits at the top so the keyboard never covers its search box
         <View style={{ position: 'absolute', inset: 0, justifyContent: sheet === 'add' ? 'flex-start' : 'flex-end', paddingTop: sheet === 'add' ? 56 : 0 }}>
@@ -491,10 +499,10 @@ export default function WorkoutSession() {
                   <Button
                     variant="secondary"
                     label="Discard workout"
-                    onPress={() => {
+                    onPress={() => confirmDiscard(active, () => {
                       end();
                       router.replace('/train');
-                    }}
+                    })}
                   />
                   <Button variant="ghost" label="Keep going" onPress={() => setSheet('none')} />
                 </>
@@ -540,15 +548,15 @@ export default function WorkoutSession() {
                   </Text>
                   <Text variant="callout" dim>
                     {sheet === 'pain'
-                      ? `${ex.name} will be left out of future workouts. Pick an alternative that feels comfortable, or skip it today.`
-                      : 'Same movement pattern, fits your equipment.'}
+                      ? `${ex.name} will be left out of future workouts. ${exerciseDone ? 'The sets you did still count.' : 'Pick an alternative that feels comfortable, or skip it today.'}`
+                      : `Same movement pattern, fits your equipment.${logs.some((l) => !l.isWarmup) ? ' The sets you did stay logged.' : ''}`}
                   </Text>
-                  {pe.alternatives.length === 0 ? (
+                  {alternatives.length === 0 && !exerciseDone ? (
                     <Text variant="callout" muted>
                       No alternatives for your equipment.
                     </Text>
                   ) : null}
-                  {pe.alternatives.map((id) => (
+                  {alternatives.map((id) => (
                     <PressableScale
                       key={id}
                       haptic="press"
@@ -577,7 +585,7 @@ export default function WorkoutSession() {
                   {sheet === 'pain' ? (
                     <Button
                       variant="secondary"
-                      label="Skip it today"
+                      label={exerciseDone ? 'Leave it out from now on' : 'Skip it today'}
                       onPress={() => {
                         flagPain(ex.id);
                         setSheet('none');
@@ -594,6 +602,43 @@ export default function WorkoutSession() {
       ) : null}
     </View>
   );
+}
+
+type LogEntry = { reps: number | null; loadKg: number | null; rir: number | null; durationS: number | null; setType?: 'normal' | 'drop' | 'failure' };
+type ActiveSession = NonNullable<ReturnType<typeof useWorkoutSession.getState>['active']>;
+
+/** Live Activity / ongoing rest notification hook (no-op until native rebuild). Owns its own tick. */
+function RestLiveActivity({ active }: { active: ActiveSession }) {
+  const now = useNow(500);
+  const restingNow = !!(active.restUntil && active.restUntil > now);
+  const restLeftNow = restingNow ? Math.ceil((active.restUntil! - now) / 1000) : 0;
+  useEffect(() => {
+    if (!restingNow) {
+      void endRestActivity();
+      return;
+    }
+    const ex = exerciseById.get(active.exercises[active.current]!.exerciseId);
+    const payload = { exerciseName: ex?.name ?? 'Rest', secondsLeft: restLeftNow, upNext: upNextLabel(active) };
+    void startRestActivity(payload);
+    void updateRestActivity(payload);
+  }, [active, restingNow, restLeftNow]);
+
+  // phone locked or another app open: a local notification says the rest is over
+  const { restUntil } = active;
+  const nextUp = upNextLabel(active);
+  useEffect(() => {
+    void scheduleRestAlert(restUntil ? { until: restUntil, next: nextUp } : null);
+  }, [restUntil, nextUp]);
+  useEffect(() => () => void scheduleRestAlert(null), []);
+  return null;
+}
+
+function upNextLabel(a: ActiveSession): string {
+  const pe = a.exercises[a.current]!;
+  const n = a.logs[a.current]?.length ?? 0;
+  if (n < pe.sets.length) return `${exerciseName(pe.exerciseId)} · ${setLabel(pe.sets, n)}`;
+  const next = a.exercises[a.current + 1];
+  return next ? exerciseName(next.exerciseId) : 'Finish workout';
 }
 
 function Chip({

@@ -3,22 +3,31 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { useUpdateNotifications, workoutRemindersOn } from '@/features/settings/api';
 import { useMe } from '@/features/progression';
+import type { MeResponse } from '@lb/contracts';
 import { useToday, useTrainingProfile } from '@/features/training';
-import { requestNotificationPermission } from '@/lib/notifications';
 import { useTheme } from '@/theme';
-import { Button, Card, Page, PressableScale, ScreenHeader, SectionHeader, Text } from '@/ui';
+import { Button, Card, LoadState, Page, PressableScale, ScreenHeader, SectionHeader, Text } from '@/ui';
 
 const TIMES = ['06:00', '07:00', '08:00', '12:00', '17:00', '18:00', '19:00', '20:00', '21:00'];
 
 /** Daily Quest + workout reminder toggles. */
 export default function NotificationSettings() {
+  const { data: me, failed, refetch } = useMe();
+  if (!me) return (
+    <Page header={<ScreenHeader title="Notifications" />}>
+      <LoadState failed={failed} onRetry={() => void refetch()} what="your reminders" />
+    </Page>
+  );
+  return <NotificationsForm me={me} />;
+}
+
+function NotificationsForm({ me }: { me: MeResponse }) {
   const { c, spacing, radius } = useTheme();
-  const { data: me } = useMe();
   const today = useToday();
   const profile = useTrainingProfile();
   const save = useUpdateNotifications();
-  const [questOn, setQuestOn] = useState(me?.notificationsOptIn !== false);
-  const [questTime, setQuestTime] = useState(me?.questTime ?? '07:00');
+  const [questOn, setQuestOn] = useState(me.notificationsOptIn !== false);
+  const [questTime, setQuestTime] = useState(me.questTime ?? '07:00');
   const [workoutOn, setWorkoutOn] = useState(workoutRemindersOn() && !!profile.workoutTime);
 
   const chip = (label: string, on: boolean, onPress: () => void) => (
@@ -50,8 +59,7 @@ export default function NotificationSettings() {
           label="Save"
           icon="checkmark"
           loading={save.isPending}
-          onPress={async () => {
-            if (questOn || workoutOn) await requestNotificationPermission().catch(() => false);
+          onPress={() => {
             save.mutate(
               {
                 notificationsOptIn: questOn,
@@ -98,7 +106,7 @@ export default function NotificationSettings() {
         <Text variant="caption" muted>
           {profile.workoutTime
             ? `30 minutes before ${profile.workoutTime} on your training days.`
-            : 'No training time set — reminders stay off until you pick one.'}
+            : 'No training time set. Reminders stay off until you pick one.'}
         </Text>
       )}
     </Page>

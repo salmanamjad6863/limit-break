@@ -13,7 +13,7 @@ const NEXT_TYPE = { normal: 'drop', drop: 'failure', failure: 'normal' } as cons
 /** Fix a finished workout within 7 days: weights, reps, set types, add/remove sets, notes. XP updates as a diff. */
 export default function EditWorkout() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { c, spacing, radius, type } = useTheme();
+  const { c, radius, type } = useTheme();
   const { data: w } = useWorkoutDetail(id);
   const editable = useEditable(w);
   const { edit } = useHistoryActions();

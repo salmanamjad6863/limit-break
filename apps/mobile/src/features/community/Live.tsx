@@ -1,13 +1,13 @@
 /**
  * The real community for signed-in hunters: The Hall (feed) and Top Hunters (monthly boards).
  */
-import type { BoardId, Division, FeedTab } from '@lb/contracts';
+import type { BoardId, Division, FeedTab, PostDto } from '@lb/contracts';
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { useSession } from '@/features/session';
 import { useTheme } from '@/theme';
-import { Appear, Button, Card, Icon, PressableScale, Text } from '@/ui';
+import { Appear, Button, Card, Icon, PressableScale, ScreenList, Text } from '@/ui';
 import { useBoard, useCommunityMe, useFeed } from './api';
 import { Avatar } from './Avatar';
 import { BOARDS, type Rank } from './demo';
@@ -39,69 +39,98 @@ function JoinCard() {
   return null;
 }
 
-export function LiveHall({ endReachedRef }: { endReachedRef?: { current: (() => void) | null } }) {
+type ScreenChrome = { title?: string; subtitle?: string; accent?: string; right?: ReactNode; onRefresh?: () => Promise<unknown> };
+const postKey = (p: PostDto) => p.id;
+
+/**
+ * The Hall owns its screen: the feed is a virtualized list (posts as cells) and everything above it — the
+ * screen title, `top` (the community switcher), join card, composer and tabs — is the list header.
+ */
+export function LiveHall({ screen, top }: { screen: ScreenChrome; top?: ReactNode }) {
   const { c, spacing, radius } = useTheme();
   const [tab, setTab] = useState<FeedTab>('global');
   const me = useCommunityMe();
   const feed = useFeed(tab);
-  const posts = feed.data?.pages.flatMap((p) => p.posts) ?? [];
+  const pages = feed.data?.pages;
+  const posts = useMemo(() => pages?.flatMap((p) => p.posts) ?? [], [pages]);
   const canPost = !!me.data?.can.post;
-  // the screen's scroll asks for the next page near the bottom (infinite feed, no "Load more" tapping)
-  useEffect(() => {
-    if (!endReachedRef) return;
-    endReachedRef.current = () => { if (feed.hasNextPage && !feed.isFetchingNextPage && !feed.isError) void feed.fetchNextPage(); };
-    return () => { endReachedRef.current = null; };
-  }, [endReachedRef, feed]);
+  const canReact = !!me.data?.can.react;
+  // the list asks for the next page near the bottom (infinite feed, no "Load more" tapping)
+  const { hasNextPage, isFetchingNextPage, isError, fetchNextPage } = feed;
+  const onEndReached = useCallback(() => {
+    if (hasNextPage && !isFetchingNextPage && !isError) void fetchNextPage();
+  }, [hasNextPage, isFetchingNextPage, isError, fetchNextPage]);
+  const renderItem = useCallback(({ item }: { item: PostDto }) => <PostCard post={item} canReact={canReact} />, [canReact]);
 
-  return (
+  const header = (
     <>
-      <JoinCard />
-      {me.data?.handle ? (
-        <Appear index={2}>
-          <PressableScale haptic="tap" disabled={!canPost} onPress={() => router.push('/community/compose')} accessibilityRole="button" accessibilityLabel="Share your progress"
-            style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[3], padding: spacing[3], borderRadius: radius.lg, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, opacity: canPost ? 1 : 0.7 }}>
-            <Avatar handle={me.data.handle} color={c.accent} size={36} />
-            <Text variant="callout" muted style={{ flex: 1 }}>{canPost ? 'Share your progress…' : me.data.nextUnlock ?? 'Posting isn’t available yet'}</Text>
-            <Icon name="barbell-outline" size={20} />
-          </PressableScale>
-        </Appear>
-      ) : null}
-      <Appear index={3} style={{ flexDirection: 'row', gap: spacing[2] }}>
-        {([['following', 'Following'], ['global', 'Global'], ['rank', 'My rank']] as const).map(([v, l]) => (
-          <PressableScale key={v} haptic="tap" onPress={() => setTab(v)} accessibilityRole="tab" accessibilityState={{ selected: tab === v }}
-            style={{ paddingHorizontal: spacing[3], paddingVertical: 6, borderRadius: radius.pill, backgroundColor: tab === v ? c.surfaceRaised : 'transparent', borderWidth: 1, borderColor: tab === v ? c.borderStrong : 'transparent' }}>
-            <Text variant="callout" color={tab === v ? c.text : c.textDim}>{l}</Text>
-          </PressableScale>
-        ))}
-        <View style={{ flex: 1 }} />
+      {top}
+      <View style={{ gap: spacing[5] }}>
+        <JoinCard />
         {me.data?.handle ? (
-          <PressableScale haptic="tap" onPress={() => router.push(`/community/hunter/${me.data!.handle}`)} accessibilityRole="button" accessibilityLabel="My community profile">
-            <Icon name="person-circle-outline" size={26} />
-          </PressableScale>
+          <Appear index={2}>
+            <PressableScale haptic="tap" disabled={!canPost} onPress={() => router.push('/community/compose')} accessibilityRole="button" accessibilityLabel="Share your progress"
+              style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[3], padding: spacing[3], borderRadius: radius.lg, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, opacity: canPost ? 1 : 0.7 }}>
+              <Avatar handle={me.data.handle} color={c.accent} photoUrl={me.data.photo.url} size={36} />
+              <Text variant="callout" muted style={{ flex: 1 }}>{canPost ? 'Share your progress…' : me.data.nextUnlock ?? 'Posting isn’t available yet'}</Text>
+              <Icon name="barbell-outline" size={20} />
+            </PressableScale>
+          </Appear>
         ) : null}
-      </Appear>
+        <Appear index={3} style={{ flexDirection: 'row', gap: spacing[2] }}>
+          {([['following', 'Following'], ['global', 'Global'], ['rank', 'My rank']] as const).map(([v, l]) => (
+            <PressableScale key={v} haptic="tap" onPress={() => setTab(v)} accessibilityRole="tab" accessibilityState={{ selected: tab === v }}
+              style={{ paddingHorizontal: spacing[3], paddingVertical: 6, borderRadius: radius.pill, backgroundColor: tab === v ? c.surfaceRaised : 'transparent', borderWidth: 1, borderColor: tab === v ? c.borderStrong : 'transparent' }}>
+              <Text variant="callout" color={tab === v ? c.text : c.textDim}>{l}</Text>
+            </PressableScale>
+          ))}
+          <View style={{ flex: 1 }} />
+          {me.data?.handle ? (
+            <PressableScale haptic="tap" onPress={() => router.push(`/community/hunter/${me.data!.handle}`)} accessibilityRole="button" accessibilityLabel="My community profile">
+              <Icon name="person-circle-outline" size={26} />
+            </PressableScale>
+          ) : null}
+        </Appear>
 
-      {feed.isLoading ? <><PostSkeleton /><PostSkeleton /><PostSkeleton /></> : null}
-      {feed.isError && !posts.length ? (
-        <Card>
-          <Text variant="headline">Couldn’t load the Hall</Text>
-          <Text variant="callout" dim>Check your connection. Pull down to refresh, or try again.</Text>
-          <Button variant="secondary" size="md" icon="refresh" label="Try again" loading={feed.isFetching} onPress={() => void feed.refetch()} />
-        </Card>
-      ) : null}
-      {posts.map((p) => <PostCard key={p.id} post={p} canReact={!!me.data?.can.react} />)}
-      {feed.data && !posts.length ? (
-        <Card>
-          <Text variant="heading">{tab === 'following' ? 'Follow hunters to fill this feed' : 'Quiet in the Hall'}</Text>
-          <Text variant="callout" dim>{tab === 'following' ? 'Open a hunter from Global and tap Follow. Your own posts show here too.' : 'Be the first: finish a workout and share it.'}</Text>
-        </Card>
-      ) : null}
+        {feed.isLoading ? <><PostSkeleton /><PostSkeleton /><PostSkeleton /></> : null}
+        {feed.isError && !posts.length ? (
+          <Card>
+            <Text variant="headline">Couldn’t load the Hall</Text>
+            <Text variant="callout" dim>Check your connection. Pull down to refresh, or try again.</Text>
+            <Button variant="secondary" size="md" icon="refresh" label="Try again" loading={feed.isFetching} onPress={() => void feed.refetch()} />
+          </Card>
+        ) : null}
+        {feed.data && !posts.length ? (
+          <Card>
+            <Text variant="heading">{tab === 'following' ? 'Follow hunters to fill this feed' : 'Quiet in the Hall'}</Text>
+            <Text variant="callout" dim>{tab === 'following' ? 'Open a hunter from Global and tap Follow. Your own posts show here too.' : 'Be the first: finish a workout and share it.'}</Text>
+          </Card>
+        ) : null}
+      </View>
+    </>
+  );
+
+  const caughtUp = posts.length > 0 && !feed.hasNextPage && !feed.isFetching;
+  const footer = feed.isFetchingNextPage || feed.isFetchNextPageError || caughtUp ? (
+    <>
       {feed.isFetchingNextPage ? <PostSkeleton /> : null}
       {feed.isFetchNextPageError ? (
         <Button variant="ghost" size="md" icon="refresh" label="Couldn’t load more · Try again" onPress={() => void feed.fetchNextPage()} />
       ) : null}
-      {posts.length > 0 && !feed.hasNextPage && !feed.isFetching ? <Text variant="caption" muted style={{ textAlign: 'center' }}>You’re all caught up.</Text> : null}
+      {caughtUp ? <Text variant="caption" muted style={{ textAlign: 'center' }}>You’re all caught up.</Text> : null}
     </>
+  ) : null;
+
+  return (
+    <ScreenList
+      {...screen}
+      data={posts}
+      keyExtractor={postKey}
+      renderItem={renderItem}
+      header={header}
+      footer={footer}
+      onEndReached={onEndReached}
+    />
   );
 }
 
@@ -115,10 +144,10 @@ export function LiveTopHunters() {
   const [division, setDivision] = useState<Division>('all');
   const q = useBoard(board, division);
   const meta = BOARDS.find((b) => b.id === board)!;
-  type ViewRow = { place: number; handle: string; color: string; rank: Rank; score: number };
+  type ViewRow = { place: number; handle: string; color: string; rank: Rank; score: number; photoUrl: string | null };
   const view: { rows: ViewRow[]; me: { place: number; score: number } | null } | null = q.data
     ? {
-      rows: q.data.rows.map((r) => ({ place: r.place, handle: r.hunter.handle, color: heroColor(r.hunter), rank: r.hunter.rank as Rank, score: r.score })),
+      rows: q.data.rows.map((r) => ({ place: r.place, handle: r.hunter.handle, color: heroColor(r.hunter), rank: r.hunter.rank as Rank, score: r.score, photoUrl: r.hunter.photoUrl })),
       me: q.data.me ? { place: q.data.me.place, score: q.data.me.score } : null,
     }
     : null;
@@ -166,7 +195,7 @@ export function LiveTopHunters() {
                 accessibilityRole="button" accessibilityLabel={`${r.place}. @${r.handle}, ${fmt(r.score)}`}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[3], paddingHorizontal: spacing[4], paddingVertical: spacing[3], borderTopWidth: i ? 1 : 0, borderColor: c.border }}>
                 <Text variant="callout" color={c.textMuted} style={{ width: 28 }}>{r.place}</Text>
-                <Avatar handle={r.handle} color={r.color} rank={r.rank} size={34} />
+                <Avatar handle={r.handle} color={r.color} rank={r.rank} photoUrl={r.photoUrl} size={34} />
                 <Text variant="callout" style={{ flex: 1 }} numberOfLines={1}>{`@${r.handle}`}</Text>
                 <Text variant="callout">{fmt(r.score)}</Text>
               </PressableScale>
@@ -239,7 +268,7 @@ const MEDAL = { 1: '#F5C451', 2: '#C0C7D1', 3: '#D9925B' } as const;
 
 /** Top 3 on steps: 2nd, 1st, 3rd, with medal colours; the winner gets a trophy and a bigger avatar. */
 function Podium({ rows, fmt, onOpen }: {
-  rows: { place: number; handle: string; color: string; rank: Rank; score: number }[];
+  rows: { place: number; handle: string; color: string; rank: Rank; score: number; photoUrl?: string | null }[];
   fmt: (v: number) => string;
   onOpen?: (handle: string) => void;
 }) {
@@ -256,7 +285,7 @@ function Podium({ rows, fmt, onOpen }: {
               accessibilityRole="button" accessibilityLabel={`Place ${r.place}: @${r.handle}, ${fmt(r.score)}`}
               style={{ alignItems: 'center', gap: spacing[1], width: '31%' }}>
               {step === 1 ? <Icon name="trophy" size={20} color={color} /> : null}
-              <Avatar handle={r.handle} color={r.color} rank={r.rank} size={step === 1 ? 60 : 48} />
+              <Avatar handle={r.handle} color={r.color} rank={r.rank} photoUrl={r.photoUrl} size={step === 1 ? 60 : 48} />
               <Text variant="callout" numberOfLines={1}>{`@${r.handle}`}</Text>
               <Text variant="heading" color={color} style={{ fontFamily: 'Rajdhani_700Bold', fontSize: 18 }}>{fmt(r.score)}</Text>
               <View style={{ width: '100%', height: step === 1 ? 54 : step === 2 ? 38 : 28, borderTopLeftRadius: 8, borderTopRightRadius: 8, backgroundColor: `${color}2E`, alignItems: 'center', justifyContent: 'center' }}>

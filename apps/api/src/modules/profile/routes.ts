@@ -21,7 +21,7 @@ export const profileRoutes = new Hono<AppEnv>()
   /** permanent; the client must send the typed confirmation */
   .delete('/', zValidator('json', z.object({ confirm: z.literal('DELETE') })), async (c) => {
     try {
-      return c.json(await deleteAccount(c.get('deps').prisma, c.get('userId'), c.get('deps').deleteAuthUser));
+      return c.json(await deleteAccount(c.get('deps').prisma, c.get('userId'), c.get('deps').deleteAuthUser, c.get('deps').storage));
     } catch (e) {
       if (e instanceof AccountError) throw new HTTPException(e.status, { message: e.message });
       throw e;

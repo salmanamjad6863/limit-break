@@ -96,7 +96,7 @@ export default function RankTrial() {
         <Appear index={0} style={{ alignItems: 'center', gap: spacing[2] }}>
           <RankBadge rank={target} size={110} />
           <Text variant="title">{`Earn ${target}-Rank`}</Text>
-          <Text variant="callout" dim style={{ textAlign: 'center' }}>Rank is proof of real fitness. Do each test honestly with strict form; the score is only meaningful if it's real.</Text>
+          <Text variant="callout" dim style={{ textAlign: 'center' }}>Rank is proof of real fitness. Do each test honestly with strict form; the score is only meaningful if it’s real.</Text>
         </Appear>
         <Appear index={1}>
           <Segmented options={[{ value: 'HOME', label: 'Home version' }, { value: 'GYM', label: 'Gym version' }]} value={setting} onChange={(v) => setSetting(v)} />
@@ -128,7 +128,7 @@ export default function RankTrial() {
       <Page accent={color} header={<ScreenHeader title="Review" onBack={() => setStep({ kind: 'event', index: events.length - 1 })} />}
         footer={
           <>
-            {attempt.error ? <Text variant="caption" color={c.danger}>Couldn't submit. Check your connection.</Text> : null}
+            {attempt.error ? <Text variant="caption" color={c.danger}>Couldn’t submit. Check your connection.</Text> : null}
             <Button
               label={attempt.isPending ? 'Scoring…' : 'Submit trial'}
               loading={attempt.isPending}

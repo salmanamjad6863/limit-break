@@ -1,19 +1,16 @@
 import { heroes } from '@lb/content';
-import { bmr, calorieTarget, macroTargets, tdeePrior } from '@lb/engine';
 import { useState, type ComponentType } from 'react';
 import { Linking, View } from 'react-native';
 import { CONSENT_VERSION } from '@lb/contracts';
 import { router } from 'expo-router';
 import { useSession } from '@/features/session/store';
 import { env } from '@/lib/env';
-import { requestNotificationPermission } from '@/lib/notifications';
 import { useTheme } from '@/theme';
 import { Appear, Button, GlitchText, Icon, PressableScale, SystemWindow, Text, TypewriterText } from '@/ui';
-import { Chips, OptionCard, Segmented, Stepper, TestTimer, TextField } from '@/ui/form';
+import { Chips, OptionCard, Segmented, Stepper, TextField } from '@/ui/form';
 import { HeroEmblem } from '@/ui/fx';
 import {
-  CLASSES, DEFAULT_RATE, EQUIPMENT, EXPERIENCE, FULL_GYM, GOALS, HEALTH_QUESTIONS, INJURIES,
-  LIFESTYLES, LOCATIONS, recommendedClass,
+  CLASSES, EQUIPMENT, EXPERIENCE, FULL_GYM, GOALS, HEALTH_QUESTIONS, INJURIES, LOCATIONS,
 } from './options';
 import { useOnboarding, type Draft } from './store';
 
@@ -97,7 +94,7 @@ function Identity() {
               accessibilityRole="radio"
               accessibilityState={{ selected: on }}
               accessibilityLabel={`${h.name}, ${h.epithet}`}
-              onPress={() => set({ heroId: h.id, heroClass: d.heroClass ?? h.heroClass })}
+              onPress={() => set({ heroId: h.id, heroClass: h.heroClass })}
               style={{
                 width: '47%', alignItems: 'center', paddingVertical: spacing[3], borderRadius: 16,
                 borderWidth: 1.5, borderColor: on ? h.accent : 'rgba(255,255,255,0.07)', backgroundColor: on ? `${h.accent}14` : '#121219',
@@ -109,6 +106,14 @@ function Identity() {
           );
         })}
       </View>
+      {d.heroId ? (
+        <Appear style={{ gap: spacing[2] }}>
+          <Text variant="label" dim>Your path</Text>
+          <Chips options={CLASSES.map((x) => ({ value: x.value, label: x.title }))} value={d.heroClass ? [d.heroClass] : []}
+            onToggle={(v) => set({ heroClass: v })} />
+          <Text variant="caption" muted>{CLASSES.find((x) => x.value === d.heroClass)?.subtitle ?? 'Pick the training style that fits you.'}</Text>
+        </Appear>
+      ) : null}
     </View>
   );
 }
@@ -195,30 +200,36 @@ function Schedule() {
   );
 }
 
-/* ---------- 7. Class ---------- */
-function ClassPick() {
-  const { spacing } = useTheme();
-  const d = useDraft();
-  const set = useSet();
-  const rec = recommendedClass(d.goal, d.location);
+/* ---------- Body: empty fields, so nobody keeps a made-up default by accident ---------- */
+function NumberField({ label, unit, value, onChange, decimals = false }: {
+  label: string; unit: string; value: number | undefined; onChange: (v: number | undefined) => void; decimals?: boolean;
+}) {
+  const [text, setText] = useState(value == null ? '' : String(value));
   return (
-    <View style={{ gap: spacing[3] }}>
-      {CLASSES.map((o, i) => (
-        <Appear key={o.value} index={i}>
-          <OptionCard
-            title={o.title}
-            subtitle={o.subtitle}
-            badge={o.value === rec ? 'RECOMMENDED' : undefined}
-            selected={d.heroClass === o.value}
-            onPress={() => set({ heroClass: o.value })}
-          />
-        </Appear>
-      ))}
+    <View style={{ flex: 1 }}>
+      <TextField
+        label={`${label} (${unit})`}
+        value={text}
+        placeholder="—"
+        keyboardType={decimals ? 'decimal-pad' : 'number-pad'}
+        maxLength={5}
+        onChangeText={(t) => {
+          const clean = t.replace(',', '.').replace(decimals ? /[^0-9.]/g : /[^0-9]/g, '');
+          setText(clean);
+          const n = Number(clean);
+          onChange(clean && Number.isFinite(n) ? n : undefined);
+        }}
+      />
     </View>
   );
 }
 
-/* ---------- 8. Body ---------- */
+const LB = 0.45359237;
+export const bodyValid = (d: Draft) =>
+  !!d.sex && d.ageYears != null && d.ageYears >= 13 && d.ageYears <= 90
+  && d.heightCm != null && d.heightCm >= 120 && d.heightCm <= 230
+  && d.weightKg != null && d.weightKg >= 30 && d.weightKg <= 300;
+
 function Body() {
   const { c, spacing } = useTheme();
   const d = useDraft();
@@ -226,8 +237,15 @@ function Body() {
   const units = useOnboarding((s) => s.units);
   const setUnits = useOnboarding((s) => s.setUnits);
   const imperial = units === 'imperial';
-  const heightIn = Math.round((d.heightCm ?? 175) / 2.54);
-  const weightLb = Math.round((d.weightKg ?? 75) / 0.45359237);
+  const totalIn = d.heightCm != null ? Math.round(d.heightCm / 2.54) : undefined;
+  const [ft, setFt] = useState<number | undefined>(totalIn != null ? Math.floor(totalIn / 12) : undefined);
+  const [inch, setInch] = useState<number | undefined>(totalIn != null ? totalIn % 12 : undefined);
+  const setImperialHeight = (f: number | undefined, i: number | undefined) => {
+    setFt(f);
+    setInch(i);
+    set({ heightCm: f != null ? Math.round((f * 12 + (i ?? 0)) * 2.54) : undefined });
+  };
+  const outOfRange = (v: number | undefined, min: number, max: number) => v != null && (v < min || v > max);
   return (
     <View style={{ gap: spacing[3] }}>
       <Segmented
@@ -241,34 +259,28 @@ function Body() {
         value={units}
         onChange={(v) => setUnits(v)}
       />
-      <Stepper label="Age" value={d.ageYears ?? 24} min={13} max={90} onChange={(v) => set({ ageYears: v })} unit="YRS" />
+      <NumberField label="Age" unit="years" value={d.ageYears} onChange={(v) => set({ ageYears: v })} />
       {imperial ? (
-        <Stepper
-          label="Height"
-          value={heightIn}
-          min={48}
-          max={90}
-          onChange={(v) => set({ heightCm: Math.round(v * 2.54) })}
-          format={(v) => `${Math.floor(v / 12)}′${v % 12}″`}
-        />
+        <View key="imperial" style={{ gap: spacing[3] }}>
+          <View style={{ flexDirection: 'row', gap: spacing[3] }}>
+            <NumberField label="Height" unit="ft" value={ft} onChange={(v) => setImperialHeight(v, inch)} />
+            <NumberField label="" unit="in" value={inch} onChange={(v) => setImperialHeight(ft, v)} />
+          </View>
+          <NumberField label="Weight" unit="lb" value={d.weightKg != null ? Math.round(d.weightKg / LB) : undefined}
+            onChange={(v) => set({ weightKg: v != null ? Math.round(v * LB * 10) / 10 : undefined })} />
+        </View>
       ) : (
-        <Stepper label="Height" value={Math.round(d.heightCm ?? 175)} min={120} max={230} onChange={(v) => set({ heightCm: v })} unit="CM" />
+        <View key="metric" style={{ flexDirection: 'row', gap: spacing[3] }}>
+          <NumberField label="Height" unit="cm" value={d.heightCm} onChange={(v) => set({ heightCm: v })} />
+          <NumberField label="Weight" unit="kg" value={d.weightKg} decimals onChange={(v) => set({ weightKg: v })} />
+        </View>
       )}
-      {imperial ? (
-        <Stepper label="Weight" value={weightLb} min={66} max={660} onChange={(v) => set({ weightKg: Math.round(v * 0.45359237 * 10) / 10 })} unit="LB" />
-      ) : (
-        <Stepper label="Weight" value={Math.round(d.weightKg ?? 75)} min={30} max={300} onChange={(v) => set({ weightKg: v })} unit="KG" />
-      )}
-      <Stepper
-        label="Body fat (optional)"
-        value={d.bodyFatPct ?? 0}
-        min={0}
-        max={60}
-        onChange={(v) => set({ bodyFatPct: v === 0 ? null : Math.max(3, v) })}
-        format={(v) => (v === 0 ? '—' : `${v}`)}
-        unit={d.bodyFatPct ? '%' : undefined}
-      />
-      {d.ageYears != null && d.ageYears < 18 ? (
+      <NumberField label="Body fat, optional" unit="%" value={d.bodyFatPct ?? undefined}
+        onChange={(v) => set({ bodyFatPct: v != null && v >= 3 && v <= 60 ? v : null })} />
+      {outOfRange(d.ageYears, 13, 90) ? <Text variant="caption" color={c.danger}>Age must be between 13 and 90.</Text> : null}
+      {outOfRange(d.heightCm, 120, 230) ? <Text variant="caption" color={c.danger}>Height must be between 120 and 230 cm (3′11″–7′6″).</Text> : null}
+      {outOfRange(d.weightKg, 30, 300) ? <Text variant="caption" color={c.danger}>Weight must be between 30 and 300 kg (66–660 lb).</Text> : null}
+      {d.ageYears != null && d.ageYears >= 13 && d.ageYears < 18 ? (
         <Text variant="caption" color={c.mana}>Under 18: targets stay at maintenance or growth, never a deficit.</Text>
       ) : null}
     </View>
@@ -360,149 +372,18 @@ function Health() {
   );
 }
 
-/* ---------- 11. Awakening Assessment ---------- */
-function Assessment() {
-  const { c, spacing } = useTheme();
-  const d = useDraft();
-  const setAssessment = useOnboarding((s) => s.setAssessment);
-  const a = d.assessment ?? { pushups: 0, plankSec: 0, squats60: 0 };
-  return (
-    <View style={{ gap: spacing[4] }}>
-      <Text dim>Three quick tests set your starting True Stats. Rest a minute between each. Good form only.</Text>
-      <SystemWindow title="Test 1 · Max push-ups" accent={c.danger} glow={false}>
-        <Stepper label="Clean reps" value={a.pushups} min={0} max={150} onChange={(v) => setAssessment({ pushups: v })} />
-      </SystemWindow>
-      <SystemWindow title="Test 2 · Plank hold" accent={c.mana} glow={false}>
-        <TestTimer mode="stopwatch" onResult={(s) => setAssessment({ plankSec: s })} />
-        <Stepper label="Seconds held" value={a.plankSec} min={0} max={600} step={5} onChange={(v) => setAssessment({ plankSec: v })} />
-      </SystemWindow>
-      <SystemWindow title="Test 3 · Squats in 60 s" accent={c.success} glow={false}>
-        <TestTimer mode="countdown" />
-        <Stepper label="Reps" value={a.squats60} min={0} max={120} onChange={(v) => setAssessment({ squats60: v })} />
-      </SystemWindow>
-      <Text variant="caption" color={c.accentGlow}>Completing the assessment grants +200 XP.</Text>
-    </View>
-  );
-}
-
-/* ---------- 12. Nutrition ---------- */
-function Nutrition() {
-  const { c, spacing } = useTheme();
-  const d = useDraft();
-  const set = useSet();
-  const user = { sex: d.sex ?? ('unspecified' as const), weightKg: d.weightKg ?? 75, heightCm: d.heightCm ?? 175, ageYears: d.ageYears ?? 24, bodyFatPct: d.bodyFatPct };
-  const goal = d.goal ?? 'maintain';
-  const prior = tdeePrior({
-    ...user,
-    lifestyle: d.lifestyle ?? 'light',
-    weeklySessions: Array.from({ length: d.daysPerWeek ?? 4 }, () => ({ kind: 'strength' as const, minutes: d.sessionMinutes ?? 45 })),
-  });
-  const target = calorieTarget({ ...user, tdee: prior, bmr: bmr(user), trendWeightKg: user.weightKg, goal, ratePerWeek: DEFAULT_RATE[goal] });
-  const m = macroTargets({ kcal: target.kcal, goal, weightKg: user.weightKg, heightCm: user.heightCm, bodyFatPct: d.bodyFatPct, fatPreference: d.fatPreference });
-  const mode = d.nutritionMode ?? 'full';
-  return (
-    <View style={{ gap: spacing[3] }}>
-      <Segmented
-        options={[{ value: 'full', label: 'Full macros' }, { value: 'proteinOnly', label: 'Protein' }, { value: 'off', label: 'Off' }]}
-        value={mode}
-        onChange={(v) => set({ nutritionMode: v })}
-      />
-      {mode === 'off' ? (
-        <Text dim>Nutrition tracking is off. You can turn it on any time in Settings.</Text>
-      ) : (
-        <SystemWindow title="Your Mana requirements" accent={c.mana}>
-          {mode === 'full' ? (
-            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing[2] }}>
-              <Text variant="stat">{Math.round(target.kcal).toLocaleString()}</Text>
-              <Text variant="caption" muted>kcal / day</Text>
-            </View>
-          ) : null}
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-            {[
-              { k: 'PROTEIN', v: m.proteinG, col: '#7DD3FC', show: true },
-              { k: 'CARBS', v: m.carbsG, col: '#6EE7B7', show: mode === 'full' },
-              { k: 'FAT', v: m.fatG, col: '#FDBA74', show: mode === 'full' },
-            ]
-              .filter((x) => x.show)
-              .map((x) => (
-                <View key={x.k}>
-                  <Text variant="caption" muted>{x.k}</Text>
-                  <Text variant="heading" color={x.col}>{`${Math.round(x.v)} g`}</Text>
-                </View>
-              ))}
-          </View>
-          <Text variant="caption" muted>
-            Starting estimate. It recalibrates from your real weight trend after about two weeks of logging.
-          </Text>
-        </SystemWindow>
-      )}
-      {mode === 'full' ? (
-        <>
-          <Text variant="label" dim>Fat preference</Text>
-          <Segmented
-            options={[{ value: 'lower', label: 'Lower' }, { value: 'balanced', label: 'Balanced' }, { value: 'higher', label: 'Higher' }]}
-            value={d.fatPreference}
-            onChange={(v) => set({ fatPreference: v })}
-          />
-        </>
-      ) : null}
-    </View>
-  );
-}
-
-/* ---------- 13. Notifications primer ---------- */
-function NotificationsPrimer({ next }: { next: () => void }) {
-  const { c, spacing } = useTheme();
-  const d = useDraft();
-  const set = useSet();
-  const enable = async () => {
-    const granted = await requestNotificationPermission();
-    set({ notificationsOptIn: granted });
-    next();
-  };
-  return (
-    <View style={{ gap: spacing[5] }}>
-      <SystemWindow title="Incoming transmission" accent={c.danger}>
-        <TypewriterText
-          variant="heading"
-          text={`[SYSTEM] Daily Quest has arrived, ${d.hunterName || 'Hunter'}. Failure to complete will result in an appropriate penalty.`}
-        />
-        <Text variant="caption" muted>{`Delivered daily at ${d.questTime ?? '07:00'}`}</Text>
-      </SystemWindow>
-      <Text dim>
-        The System delivers your Daily Quest, warns you before a streak breaks, and nothing else. No spam. Every type can be
-        turned off.
-      </Text>
-      <Button label="Enable notifications" onPress={enable} />
-      <Button
-        variant="ghost"
-        label="Not now"
-        onPress={() => {
-          set({ notificationsOptIn: false });
-          next();
-        }}
-      />
-    </View>
-  );
-}
-
+/**
+ * Only what the first workout needs. Daily movement, nutrition and the strength assessment moved to the
+ * "Finish setup" card on Home (first week), and notifications are asked after the first quest is cleared.
+ */
 export const STEPS: StepDef[] = [
   { id: 'cold-open', kicker: 'SYSTEM', title: '', fullBleed: true, valid: () => true, Component: ColdOpen },
-  { id: 'identity', kicker: 'IDENTITY', title: 'Who are you, Hunter?', valid: (d) => (d.hunterName?.trim().length ?? 0) >= 2 && !!d.heroId, Component: Identity },
+  { id: 'identity', kicker: 'IDENTITY', title: 'Who are you, Hunter?', valid: (d) => (d.hunterName?.trim().length ?? 0) >= 2 && !!d.heroId && !!d.heroClass, Component: Identity },
   { id: 'goal', kicker: 'OBJECTIVE', title: 'What do you seek?', valid: (d) => !!d.goal, Component: choiceStep('goal', GOALS) },
   { id: 'experience', kicker: 'EXPERIENCE', title: 'How long have you trained?', valid: (d) => !!d.experience, Component: choiceStep('experience', EXPERIENCE) },
   { id: 'location', kicker: 'BATTLEGROUND', title: 'Where will you train?', valid: (d) => !!d.location, Component: Location },
   { id: 'schedule', kicker: 'SCHEDULE', title: 'When can you train?', valid: () => true, Component: Schedule },
-  { id: 'class', kicker: 'CLASS', title: 'Choose your path', valid: (d) => !!d.heroClass, Component: ClassPick },
   { id: 'consent', kicker: 'YOUR DATA', title: 'Your data stays yours', valid: (d) => d.consentVersion === CONSENT_VERSION, Component: Consent },
-  { id: 'body', kicker: 'VITALS', title: 'Your body, measured', valid: (d) => !!d.sex, Component: Body },
-  { id: 'lifestyle', kicker: 'DAILY MOVEMENT', title: 'Outside training, how active are you?', valid: (d) => !!d.lifestyle, Component: choiceStep('lifestyle', LIFESTYLES) },
+  { id: 'body', kicker: 'VITALS', title: 'Your body, measured', valid: bodyValid, Component: Body },
   { id: 'health', kicker: 'SAFETY CHECK', title: 'Before we begin', valid: () => true, Component: Health },
-  {
-    id: 'assessment', kicker: 'AWAKENING ASSESSMENT', title: 'Show the System what you have',
-    valid: (d) => !!d.assessment && (d.assessment.pushups > 0 || d.assessment.plankSec > 0 || d.assessment.squats60 > 0),
-    skippable: true, Component: Assessment,
-  },
-  { id: 'nutrition', kicker: 'MANA', title: 'Fuel for growth', valid: () => true, Component: Nutrition },
-  { id: 'notifications', kicker: 'TRANSMISSIONS', title: 'Let the System reach you', fullBleed: false, valid: () => true, Component: NotificationsPrimer },
 ];

@@ -4,7 +4,7 @@ import { SectionList, TextInput, View } from 'react-native';
 import { canPerform } from '@lb/engine';
 import { catalog, muscleLabel, patternLabel, useTrainingProfile } from '@/features/training';
 import { useTheme } from '@/theme';
-import { Icon, Page, PressableScale, ScreenHeader, Text } from '@/ui';
+import { Button, Icon, Page, PressableScale, ScreenHeader, Text } from '@/ui';
 
 export default function ExerciseLibrary() {
   const { c, spacing, radius, type } = useTheme();
@@ -14,7 +14,7 @@ export default function ExerciseLibrary() {
   const groups = useMemo(() => {
     const term = q.trim().toLowerCase();
     const list = catalog.filter(
-      (e) => (!mine || canPerform(e, profile)) && (!term || e.name.toLowerCase().includes(term) || e.pattern.includes(term)),
+      (e) => (!mine || canPerform(e, profile)) && (!term || e.name.toLowerCase().includes(term) || patternLabel(e.pattern).toLowerCase().includes(term) || e.primary.some((m) => muscleLabel(m).toLowerCase().includes(term))),
     );
     const map = new Map<string, typeof list>();
     for (const e of list) map.set(patternLabel(e.pattern), [...(map.get(patternLabel(e.pattern)) ?? []), e]);
@@ -29,7 +29,8 @@ export default function ExerciseLibrary() {
         <TextInput
           value={q}
           onChangeText={setQ}
-          placeholder="Search exercises"
+          placeholder="Search by name or muscle"
+          autoCorrect={false}
           placeholderTextColor={c.textMuted}
           style={{ flex: 1, color: c.text, fontFamily: type.body.font, fontSize: 16, paddingVertical: spacing[3] }}
         />
@@ -70,7 +71,12 @@ export default function ExerciseLibrary() {
             </PressableScale>
           );
         }}
-        ListEmptyComponent={<Text dim style={{ marginTop: spacing[4] }}>No exercises match.</Text>}
+        ListEmptyComponent={
+          <View style={{ marginTop: spacing[4], gap: spacing[3] }}>
+            <Text dim>{mine ? 'Nothing matches with your equipment.' : 'No exercises match.'}</Text>
+            {mine ? <Button variant="secondary" size="md" label="Search all equipment" onPress={() => setMine(false)} /> : null}
+          </View>
+        }
       />
     </Page>
   );

@@ -1,14 +1,14 @@
 import type { TrainingSettingsInput } from '@lb/contracts';
-import { validateWeekdays } from '@lb/engine';
+import { defaultWeekdays, routineIdOf, validateWeekdays } from '@lb/engine';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { useGymMode } from '@/features/depth';
 import { EQUIPMENT, FULL_GYM, INJURIES } from '@/features/onboarding/options';
 import { useToday, useTrainingProfile, useUpdateTraining } from '@/features/training';
-import { requestNotificationPermission } from '@/lib/notifications';
+import { useMe } from '@/features/progression';
 import { useTheme } from '@/theme';
-import { Button, Card, Page, PressableScale, ScreenHeader, SectionHeader, Text } from '@/ui';
+import { Button, Card, LoadState, Page, PressableScale, ScreenHeader, SectionHeader, Text } from '@/ui';
 import { Chips, Segmented } from '@/ui/form';
 
 const DAYS = [
@@ -23,16 +23,30 @@ const WARN: Record<string, string> = {
 
 /** Every training choice, editable any time (SYSTEMS.md §3.10). Changes apply from the next game day. */
 export default function TrainingSettings() {
+  const { data: me, failed, refetch } = useMe();
+  // the form starts from the saved profile, never from the defaults used while it loads
+  if (!me) return (
+    <Page header={<ScreenHeader title="Training settings" />}>
+      <LoadState failed={failed} onRetry={() => void refetch()} what="your training settings" />
+    </Page>
+  );
+  return <TrainingForm />;
+}
+
+function TrainingForm() {
   const { c, spacing, radius } = useTheme();
   const profile = useTrainingProfile();
   const today = useToday();
   const save = useUpdateTraining();
+  // an own routine sets its own weekdays; the account keeps its 2–6 training days for everything else
+  const routineId = routineIdOf(today.program.id);
   const gymMode = useGymMode((x) => x.enabled);
   const setGymMode = useGymMode((x) => x.setEnabled);
   const [s, setS] = useState<TrainingSettingsInput>(() => ({
     experience: profile.experience, location: profile.location, equipment: profile.equipment, injuries: profile.injuries,
     sessionMinutes: ([15, 30, 45, 60, 75, 90].includes(profile.sessionMinutes) ? profile.sessionMinutes : 45) as TrainingSettingsInput['sessionMinutes'],
-    weekdays: today.weekdays, workoutTime: profile.workoutTime ?? null,
+    weekdays: routineId ? (profile.weekdays?.length ? profile.weekdays : defaultWeekdays(profile.daysPerWeek)) : today.weekdays,
+    workoutTime: profile.workoutTime ?? null,
   }));
   const set = (p: Partial<TrainingSettingsInput>) => setS((x) => ({ ...x, ...p }));
   const toggleDay = (d: number) => set({ weekdays: s.weekdays.includes(d) ? s.weekdays.filter((x) => x !== d) : [...s.weekdays, d] });
@@ -51,12 +65,18 @@ export default function TrainingSettings() {
   return (
     <Page header={<ScreenHeader title="Training settings" />}
       footer={<Button label="Save" icon="checkmark" disabled={!valid} loading={save.isPending}
-        onPress={async () => {
-          if (s.workoutTime) await requestNotificationPermission().catch(() => false);
-          save.mutate({ input: s, nextWorkout: today.workout.name });
+        onPress={() => {
+          save.mutate({ input: s, nextWorkout: today.workout.name, askReminders: s.workoutTime !== profile.workoutTime });
           router.back();
         }} />}>
       <SectionHeader title="Training days" />
+      {routineId ? (
+        <Card>
+          <Text variant="callout">{`${today.program.name} decides your training days. Change them in the routine.`}</Text>
+          <Button variant="secondary" size="md" icon="construct-outline" label="Edit routine" onPress={() => router.push(`/routine/${routineId}`)} />
+        </Card>
+      ) : null}
+      {routineId ? null : <>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing[2] }}>
         {DAYS.map(({ d, label }) => chip(label, s.weekdays.includes(d), () => toggleDay(d), `Train on ${label}`))}
       </View>
@@ -67,6 +87,7 @@ export default function TrainingSettings() {
           {warnings.map((w) => <Text key={w} variant="callout">{WARN[w]}</Text>)}
         </Card>
       ) : null}
+      </>}
 
       <SectionHeader title="Usual training time" />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing[2] }}>

@@ -16,6 +16,8 @@ import { CinematicOverlay } from '@/features/celebrations';
 import { progressionKeys, useMe } from '@/features/progression';
 import { useAuthBootstrap, useSession } from '@/features/session';
 import { useTrainingRestore } from '@/features/training/sync';
+import { useChallengesRestore } from '@/features/challenges/api';
+import { useAchievementWatcher } from '@/features/achievements';
 import { track } from '@/lib/analytics';
 import { reportError, startMonitoring } from '@/lib/monitoring';
 import { queryClient, queryPersister } from '@/lib/query';
@@ -79,6 +81,8 @@ function Blocker({ overlay, error }: { overlay: boolean; error: boolean }) {
 
 function Bootstrap() {
   useTrainingRestore();
+  useChallengesRestore();
+  useAchievementWatcher();
   const isRestoring = useIsRestoring();
   const status = useSession((s) => s.status);
   const isGuest = useSession((s) => s.isGuest);
@@ -99,26 +103,27 @@ function Bootstrap() {
   // older build (field unknown): wait for the server's answer instead of flashing the consent screen.
   const needsConsent = status === 'signedIn' && onboarded && !!me.data && me.data.consentVersion !== undefined && me.data.consentVersion !== CONSENT_VERSION;
 
+  // Guest-first: a temporary (anonymous) session goes through onboarding and the first quest. The account
+  // (email code) is asked right after that first win and again from Home ("Save your progress"); the guest's
+  // data already lives on the server under that session, so nothing is lost in between.
+  const guest = status === 'signedIn' && isGuest;
   const computed = {
     app: hasSession && onboarded && !needsConsent,
     consent: needsConsent,
     awakening: hasSession && !onboarded,
-    signIn: status === 'signedOut' || (status === 'signedIn' && isGuest),
-    signInModal: status !== 'signedOut',
+    signIn: status === 'signedOut' || guest,
+    // guests open it as a sheet over onboarding or the app; after a sign-out it is the full start screen
+    signInModal: guest,
   };
   // While loading again (sign-in, account switch) the guards keep their last settled values, so the navigator
   // never sees a half-known state; a loading / retry layer covers it instead.
   const [lastGuards, setLastGuards] = useState(computed);
   const g = settled ? computed : lastGuards;
-  const { app, consent, awakening, signIn, signInModal } = computed;
-  useEffect(() => {
-    if (settled) setLastGuards({ app, consent, awakening, signIn, signInModal });
-  }, [settled, app, consent, awakening, signIn, signInModal]);
+  // remember the settled guards during render (React's "adjust state when a prop changes"), not in an effect
+  if (settled && (Object.keys(computed) as (keyof typeof computed)[]).some((k) => computed[k] !== lastGuards[k])) setLastGuards(computed);
   // Once the navigator has been shown it is never unmounted (that would reset navigation and screen state).
   const [shown, setShown] = useState(false);
-  useEffect(() => {
-    if (settled) setShown(true);
-  }, [settled]);
+  if (settled && !shown) setShown(true);
 
   useEffect(() => {
     if (!ready) return;
@@ -133,11 +138,18 @@ function Bootstrap() {
         <Stack.Protected guard={g.app}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="programs" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="routines" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="routine" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="challenge" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="achievements" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="style" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="program/[id]" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="exercises" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="exercise/[id]" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="workout" options={{ animation: 'slide_from_bottom', gestureEnabled: false }} />
           <Stack.Screen name="profile" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="first-gate" options={{ animation: 'fade', gestureEnabled: false }} />
+          <Stack.Screen name="first-win" options={{ animation: 'fade', gestureEnabled: false }} />
           <Stack.Screen name="trial" options={{ animation: 'slide_from_bottom', gestureEnabled: false }} />
           <Stack.Screen name="diary" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
           <Stack.Screen name="training-settings" options={{ animation: 'slide_from_right' }} />
@@ -152,6 +164,7 @@ function Bootstrap() {
           {/* dev-only labs: inside the guard so a fresh (not-onboarded) user restored onto them still lands on onboarding */}
           <Stack.Screen name="dev/aura" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="dev/trainer" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="dev/frames" options={{ animation: 'slide_from_right' }} />
         </Stack.Protected>
         <Stack.Protected guard={g.consent}>
           <Stack.Screen name="consent" options={{ gestureEnabled: false }} />
@@ -176,9 +189,7 @@ export default function RootLayout() {
   // The persisted cache belongs to one account: restore it only once the session (its owner) is known.
   // Mounted once and then kept, so the navigator below is never torn down.
   const [sessionKnown, setSessionKnown] = useState(false);
-  useEffect(() => {
-    if (status !== 'booting') setSessionKnown(true);
-  }, [status]);
+  if (status !== 'booting' && !sessionKnown) setSessionKnown(true);
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.dark.background }}>
       {sessionKnown ? (

@@ -101,7 +101,8 @@
             ]
           }
         ]
-      }
+      },
+      "usesAppleSignIn": true
     },
     "android": {
       "adaptiveIcon": {
@@ -115,6 +116,10 @@
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
+      "permissions": [
+        "android.permission.health.READ_WEIGHT",
+        "android.permission.health.WRITE_EXERCISE"
       ]
     },
     "web": {
@@ -135,16 +140,34 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "LIMITBREAK uses the camera to scan food barcodes.",
+          "cameraPermission": "LIMITBREAK uses the camera to scan food barcodes and to take your profile and progress photos.",
           "recordAudioAndroid": false
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "LIMITBREAK lets you pick a video of your Rank Trial to verify it for leaderboards.",
-          "cameraPermission": false,
+          "photosPermission": "LIMITBREAK lets you choose profile, progress and post photos, and the video that verifies a Rank Trial.",
+          "cameraPermission": "LIMITBREAK uses the camera to scan food barcodes and to take your profile and progress photos.",
           "microphonePermission": false
+        }
+      ],
+      "expo-apple-authentication",
+      [
+        "@kingstinct/react-native-healthkit",
+        {
+          "NSHealthShareUsageDescription": "LIMITBREAK reads your body weight from Apple Health to keep your nutrition targets up to date.",
+          "NSHealthUpdateUsageDescription": "LIMITBREAK saves your finished workouts to Apple Health.",
+          "background": false
+        }
+      ],
+      "react-native-health-connect",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 26
+          }
         }
       ]
     ],

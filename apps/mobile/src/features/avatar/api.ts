@@ -28,6 +28,19 @@ export function useEquipCosmetic() {
   return useMutation({
     mutationFn: async (input: EquipCosmeticInput) =>
       unwrapCommunity<AvatarMeResponse>(await api.avatar.equip.$put({ json: input })),
+    // the loadout changes on tap; the server confirms (same as look.ts equip)
+    onMutate: async ({ slot, cosmeticId }: EquipCosmeticInput) => {
+      await qc.cancelQueries({ queryKey: avatarKeys.me });
+      const prev = qc.getQueryData<AvatarMeResponse>(avatarKeys.me);
+      if (prev) {
+        qc.setQueryData<AvatarMeResponse>(avatarKeys.me, {
+          ...prev, loadout: { ...prev.loadout, [slot]: cosmeticId },
+          catalog: prev.catalog.map((c) => (c.slot === slot ? { ...c, equipped: c.id === cosmeticId } : c)),
+        });
+      }
+      return () => qc.setQueryData(avatarKeys.me, prev);
+    },
+    onError: (_e, _v, undo) => undo?.(),
     onSuccess: (d) => qc.setQueryData(avatarKeys.me, d),
   });
 }

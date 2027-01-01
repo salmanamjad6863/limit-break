@@ -5,15 +5,17 @@ import { progressionKeys, useLocalHunter } from '@/features/progression';
 import { useSession } from '@/features/session';
 import { api, unwrap } from '@/lib/api';
 import { workoutRemindersOn } from '@/features/settings/reminders';
-import { scheduleWorkoutReminders } from '@/lib/notifications';
+import { ensureRemindersAllowed, scheduleWorkoutReminders } from '@/lib/notifications';
 import { track } from '@/lib/analytics';
+import { ONLINE_ONLY } from '@/lib/query';
+import { Alert } from 'react-native';
 
 /** Saves training settings (server when signed in, on-device in demo) and reschedules workout reminders. */
 export function useUpdateTraining() {
   const status = useSession((s) => s.status);
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ input, nextWorkout }: { input: TrainingSettingsInput; nextWorkout: string }) => {
+    mutationFn: async ({ input, nextWorkout, askReminders }: { input: TrainingSettingsInput; nextWorkout: string; askReminders?: boolean }) => {
       const weekdays = [...new Set(input.weekdays)].sort((a, b) => a - b);
       if (status === 'signedIn') {
         const me = await unwrap<MeResponse>(await api.me.training.$put({ json: { ...input, weekdays } }));
@@ -29,9 +31,11 @@ export function useUpdateTraining() {
       }
       track({ event: 'settings_changed', area: 'training' });
       const remind = workoutRemindersOn() && !!input.workoutTime;
+      // the phone refuses to schedule anything before permission is given
+      if (remind && askReminders) await ensureRemindersAllowed();
       await scheduleWorkoutReminders(remind ? reminderSlots(weekdays, input.workoutTime!) : [], nextWorkout).catch(() => {});
     },
-    retry: 2,
+    ...ONLINE_ONLY,
     // the new plan shows on tap (today's workout, week strip, level); the server confirms in the background
     onMutate: async ({ input }) => {
       if (status !== 'signedIn') return undefined;
@@ -47,6 +51,10 @@ export function useUpdateTraining() {
       }
       return () => qc.setQueryData(key, prev);
     },
-    onError: (_e, _v, undo) => undo?.(),
+    // these saves finish after their screen has closed
+    onError: (_e, _v, undo) => {
+      undo?.();
+      Alert.alert('Training settings not saved', 'Your previous settings are back. Check your connection and try again.');
+    },
   });
 }

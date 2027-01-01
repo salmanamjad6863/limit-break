@@ -14,6 +14,10 @@ export function isNetworkError(e: unknown): boolean {
   return err?.name === 'AbortError' || /network request failed|failed to fetch|networkerror|load failed/i.test(err?.message ?? '');
 }
 
+/** The server's own words ("that handle is taken"), or plain advice when it was never reached. */
+export const errorText = (e: unknown, fallback = 'Something went wrong. Try again.') =>
+  isNetworkError(e) ? 'Couldn’t connect. Check your connection and try again.' : e instanceof Error && e.message ? e.message : fallback;
+
 // --- Online state -----------------------------------------------------------------------------------------
 // No NetInfo / expo-network in this app, and React Native has no window 'online' events, so TanStack would
 // think it is always online and never pause (or replay) offline mutations. Instead: the first request that
@@ -60,11 +64,24 @@ if (Platform.OS !== 'web') {
   });
 }
 
+const FINAL = new Set([400, 402, 403, 404, 409, 410, 422]);
+
 /** Retry policy that also notices "offline", so the next attempt pauses instead of failing. */
-const retryUpTo = (max: number) => (failureCount: number, error: unknown) => {
+export const retryUpTo = (max: number) => (failureCount: number, error: unknown) => {
   if (isNetworkError(error)) markOffline();
+  // the server understood and said no (not found, invalid, already done): asking again only delays the answer
+  if (FINAL.has((error as { status?: number } | null)?.status ?? 0)) return false;
   return failureCount < max;
 };
+
+/**
+ * For forms that wait for the server: offline they fail at once (and say so) instead of spinning until the
+ * connection returns, and they never save later behind the user's back.
+ */
+export const ONLINE_ONLY = { networkMode: 'always', retry: false } as const;
+
+/** Nothing to show and nothing on the way: failed, or paused offline. */
+export const loadFailed = (q: { data: unknown; isFetching: boolean; isEnabled: boolean }) => q.isEnabled && q.data === undefined && !q.isFetching;
 
 export const queryClient = new QueryClient({
   defaultOptions: {

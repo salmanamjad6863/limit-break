@@ -2,9 +2,10 @@ import { assessmentNorms, exercises } from '@lb/content';
 import type { ProgressionResponse } from '@lb/contracts';
 import { computeTrueStats, gameDate, trialStatus, type Rank } from '@lb/engine';
 import { useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useSession } from '@/features/session';
 import { api, unwrap } from '@/lib/api';
+import { loadFailed } from '@/lib/query';
 import { useTraining } from '@/features/training/store';
 import { useTrainingProfile } from '@/features/training/profile';
 import { useMe } from './api';
@@ -32,7 +33,7 @@ export function chainLevelsFrom(exerciseIds: Iterable<string>): Record<string, n
  * Progression for the Hunter Profile / Home. Signed in: the server's answer.
  * Demo: the same engine functions over on-device data.
  */
-export function useProgression(): { data: ProgressionResponse | undefined; isLoading: boolean } {
+export function useProgression(): { data: ProgressionResponse | undefined; isLoading: boolean; failed: boolean; refetch: () => Promise<unknown> } {
   const status = useSession((s) => s.status);
   const { data: me } = useMe();
   const profile = useTrainingProfile();
@@ -49,9 +50,11 @@ export function useProgression(): { data: ProgressionResponse | undefined; isLoa
     queryFn: async () => unwrap<ProgressionResponse>(await api.progression.$get()),
   });
 
+  // the 28-day window is read when the screen mounts (day granularity, so a fixed clock is fine)
+  const [clock] = useState(() => Date.now());
   const local = useMemo<ProgressionResponse | undefined>(() => {
     if (status !== 'demo' || !me?.state) return undefined;
-    const now = Date.now();
+    const now = clock;
     const recent = history.filter((h) => now - Date.parse(`${h.date}T12:00:00`) <= 28 * DAY);
     const program = recent.filter((h) => h.kind === 'program');
     const last = Math.max(0, ...history.map((h) => Date.parse(`${h.date}T12:00:00`)), ...attempts.map((a) => Date.parse(a.at)));
@@ -84,7 +87,9 @@ export function useProgression(): { data: ProgressionResponse | undefined; isLoa
       xpByDay: days,
       prs: [...prMap.values()].sort((a, b2) => b2.e1rmKg - a.e1rmKg).slice(0, 10),
     };
-  }, [status, me, profile, tests, attempts, calLevels, history, bestE1rm, xpByDate]);
+  }, [status, me, profile, tests, attempts, calLevels, history, bestE1rm, xpByDate, clock]);
 
-  return status === 'demo' ? { data: local, isLoading: false } : { data: remote.data, isLoading: remote.isLoading };
+  return status === 'demo'
+    ? { data: local, isLoading: false, failed: false, refetch: async () => undefined }
+    : { data: remote.data, isLoading: remote.isLoading, failed: loadFailed(remote), refetch: remote.refetch };
 }

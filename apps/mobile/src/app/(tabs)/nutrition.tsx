@@ -1,12 +1,13 @@
 import type { FoodLogDto, Meal } from '@lb/contracts';
 import { TDEE } from '@lb/engine';
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
-import { MEALS, useFoodDraft, useGameDate, useNutritionActions, useNutritionDay, useNutritionDays, useNutritionSummary } from '@/features/nutrition';
+import { MEALS, refreshNutrition, useFoodDraft, useGameDate, useNutritionActions, useNutritionDay, useNutritionSummary, useNutritionWeek } from '@/features/nutrition';
 import { ActionChip, MealCard, mondayOf, shiftDate, SummaryCard, WaterCard, WeekStrip, WeightCard } from '@/features/nutrition/NutritionCards';
+import { ApiError } from '@/lib/api';
 import { useTheme } from '@/theme';
-import { Appear, Button, Card, Icon, PressableScale, Screen, SectionHeader, Text } from '@/ui';
+import { Appear, Button, Card, Icon, PressableScale, Screen, SectionHeader, SkeletonBlock, SkeletonCard, SkeletonStack, Text } from '@/ui';
 
 const label = (date: string, today: string) =>
   date === today ? 'Today' : date === shiftDate(today, -1) ? 'Yesterday'
@@ -16,13 +17,21 @@ const label = (date: string, today: string) =>
 export default function NutritionScreen() {
   const { c, spacing } = useTheme();
   const today = useGameDate();
-  const [date, setDate] = useState(today);
-  const { data } = useNutritionDay(date);
+  // null = today, so an app left open overnight moves on to the new day by itself
+  const [picked, setPicked] = useState<string | null>(null);
+  const date = picked ?? today;
+  const setDate = (d: string) => setPicked(d === today ? null : d);
+  const { data, failed } = useNutritionDay(date);
   const { data: summary } = useNutritionSummary();
   const { setDay, copy } = useNutritionActions();
   const draft = useFoodDraft((s) => s.set);
-  const weekDates = useMemo(() => Array.from({ length: 7 }, (_, i) => shiftDate(mondayOf(date), i)), [date]);
-  const week = useNutritionDays(weekDates);
+  const week = useNutritionWeek(mondayOf(date));
+  const day = useRef(today);
+  useEffect(() => {
+    if (day.current === today) return;
+    day.current = today;
+    void refreshNutrition();
+  }, [today]);
 
   const settings = (
     <PressableScale haptic="tap" onPress={() => router.push('/diary/settings')} accessibilityRole="button" accessibilityLabel="Nutrition settings"
@@ -30,7 +39,26 @@ export default function NutritionScreen() {
       <Icon name="options-outline" size={18} color={c.text} />
     </PressableScale>
   );
-  if (!data) return <Screen title="Nutrition" right={settings}><Text dim>Loading…</Text></Screen>;
+  if (!data && failed) return (
+    <Screen title="Nutrition" subtitle={label(date, today)} accent={c.mana} right={settings}>
+      <Card>
+        <Text variant="headline">Couldn’t load your diary</Text>
+        <Text variant="callout" dim>Check your connection and try again.</Text>
+        <Button variant="secondary" size="md" icon="refresh" label="Try again" onPress={() => void refreshNutrition()} />
+        {date !== today ? <Button variant="ghost" size="md" label="Back to today" onPress={() => setDate(today)} /> : null}
+      </Card>
+    </Screen>
+  );
+  if (!data) return (
+    <Screen title="Nutrition" subtitle={label(date, today)} accent={c.mana} right={settings}>
+      <SkeletonStack>
+        <SkeletonBlock height={64} radius={16} />
+        <SkeletonCard lines={2} height={120} />
+        <SkeletonCard lines={1} />
+        <SkeletonCard lines={1} />
+      </SkeletonStack>
+    </Screen>
+  );
 
   if (data.settings.nutritionMode === 'off') {
     return (
@@ -55,7 +83,7 @@ export default function NutritionScreen() {
 
   const hideKcal = data.settings.hideCalories || data.settings.nutritionMode === 'proteinOnly';
   return (
-    <Screen title="Nutrition" subtitle={label(date, today)} accent={c.mana} right={settings}>
+    <Screen title="Nutrition" subtitle={label(date, today)} accent={c.mana} right={settings} onRefresh={refreshNutrition}>
       <Appear index={0}>
         <WeekStrip date={date} today={today} days={week} onPick={setDate} />
       </Appear>
@@ -105,13 +133,13 @@ export default function NutritionScreen() {
 
       <Appear index={3} style={{ gap: spacing[2] }}>
         <View style={{ flexDirection: 'row', gap: spacing[2] }}>
-          <ActionChip icon="copy-outline" label="Copy yesterday" loading={copy.isPending} onPress={() => copy.mutate({ fromDate: shiftDate(date, -1), toDate: date })} />
+          <ActionChip icon="copy-outline" label={date === today ? 'Copy yesterday' : 'Copy day before'} loading={copy.isPending} onPress={() => copy.mutate({ fromDate: shiftDate(date, -1), toDate: date })} />
           <ActionChip icon="bookmark-outline" label="Templates" onPress={() => router.push('/diary/templates')} />
           <ActionChip icon={data.markedComplete ? 'checkmark-circle' : 'checkmark-circle-outline'} label={data.markedComplete ? 'Day complete' : 'Complete day'} active={data.markedComplete}
             onPress={() => setDay.mutate({ localDate: date, markedComplete: !data.markedComplete })} />
         </View>
-        {copy.isError ? <Text variant="caption" color={c.warning}>Nothing logged the day before to copy.</Text> : null}
-        {copy.isSuccess && copy.data === 0 ? <Text variant="caption" muted>Already copied.</Text> : null}
+        {copy.isError && copy.variables.toDate === date ? <Text variant="caption" color={c.warning}>{copy.error instanceof ApiError && copy.error.status === 404 ? 'Nothing logged the day before to copy.' : 'Couldn’t copy. Check your connection and try again.'}</Text> : null}
+        {copy.isSuccess && copy.data === 0 && copy.variables.toDate === date ? <Text variant="caption" muted>Already copied.</Text> : null}
         {!data.markedComplete && data.logs.length > 0 ? (
           <Text variant="caption" muted>Mark the day complete when you have logged everything: complete days teach the System your metabolism.</Text>
         ) : null}

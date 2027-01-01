@@ -58,7 +58,8 @@ LANG=en_US.UTF-8 pnpm ios
 |---|---|
 | `pnpm typecheck` | Typechecks every package |
 | `pnpm test` | Engine, content and API tests |
-| `pnpm db:migrate` | Creates a migration after editing `schema.prisma` |
+| `pnpm db:migrate` | Applies pending migrations (`prisma migrate deploy`; safe on Supabase) |
+| `pnpm db:migrate:dev` | Creates a migration after editing `schema.prisma`. Needs a local Postgres with Supabase's `auth` schema as the shadow DB (e.g. `supabase start`); it fails against the hosted project |
 | `pnpm --filter @lb/engine simulate` | Prints the XP/level pacing table |
 | `cd apps/mobile && npx eas-cli@latest build --profile development` | Dev-client build |
 

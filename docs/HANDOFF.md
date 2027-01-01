@@ -16,7 +16,7 @@ You are continuing work on **LIMITBREAK**, an original-IP anime RPG fitness app.
 - **Modes:** `signedIn` means the server is authoritative. `demo` (no Supabase env) runs the same engine on-device.
 - **Env files** (never print or commit values): `apps/api/.env`, `apps/mobile/.env`, `packages/db/.env` (`DATABASE_URL` pooler 6543, `DIRECT_URL` 5432).
   - Optional API env: `ANTHROPIC_API_KEY` (community moderation classifier, model `claude-haiku-5-5`), `MODERATOR_IDS`, `COMMUNITY_WORDLIST`.
-  - App: `EXPO_PUBLIC_OTP_LENGTH=8` (the Supabase project sends 8-digit codes).
+  - App: `EXPO_PUBLIC_OTP_LENGTH=6` (the Supabase project sends 6-digit codes).
 
 ## Done and committed (`main`, local only, never pushed)
 - Sprints 0–7 (training, nutrition, progression/trials, quests/streaks, visuals/trainer/aura, hardening).

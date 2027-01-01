@@ -47,16 +47,15 @@ export default function CreateFood() {
     <Page accent={c.mana} header={<ScreenHeader title="New food" />}
       footer={<Button label="Save food" icon="checkmark" disabled={!valid || locked} loading={createFood.isPending || locked} onPress={save} />}>
       <Text variant="caption" muted>Copy the numbers from the label, per serving. Only you can see your foods.</Text>
-      <TextField label="Name" placeholder="e.g. Mum’s chicken pulao" value={name} onChangeText={setName} />
-      <TextField label="Brand (optional)" value={brand} onChangeText={setBrand} />
-      <TextField label="Serving name" value={servingLabel} onChangeText={setServingLabel} />
+      <TextField label="Name" placeholder="e.g. Mum’s chicken pulao" value={name} onChangeText={setName} maxLength={120} />
+      <TextField label="Brand (optional)" value={brand} onChangeText={setBrand} maxLength={80} />
+      <TextField label="Serving name" value={servingLabel} onChangeText={setServingLabel} maxLength={80} />
       <TextField label="Serving size (g)" value={servingG} onChangeText={setServingG} keyboardType="decimal-pad" />
       <TextField label="Calories per serving (kcal)" value={kcal} onChangeText={setKcal} keyboardType="decimal-pad" />
       <TextField label="Protein per serving (g)" value={p} onChangeText={setP} keyboardType="decimal-pad" />
       <TextField label="Carbs per serving (g)" value={carbs} onChangeText={setCarbs} keyboardType="decimal-pad" />
       <TextField label="Fat per serving (g)" value={fat} onChangeText={setFat} keyboardType="decimal-pad" />
       <TextField label="Fiber per serving (g, optional)" value={fiber} onChangeText={setFiber} keyboardType="decimal-pad" />
-      {createFood.isError ? <Text variant="caption" color={c.warning}>Couldn’t save the food. Try again.</Text> : null}
     </Page>
   );
 }

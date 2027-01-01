@@ -11,11 +11,18 @@ const nice = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(un
 export default function WorkoutDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { c, spacing } = useTheme();
-  const { data: w, isLoading, placeholder } = useWorkoutDetail(id);
+  const { data: w, isLoading, placeholder, failed, retry } = useWorkoutDetail(id);
   const editable = useEditable(w);
   const { remove } = useHistoryActions();
   const [confirm, setConfirm] = useState(false);
-  if (!w) return <Page header={<ScreenHeader title="Workout" />}><Text dim>{isLoading ? 'Loading…' : 'Workout not found.'}</Text></Page>;
+  if (!w) {
+    return (
+      <Page header={<ScreenHeader title="Workout" />}>
+        <Text dim>{isLoading ? 'Loading…' : failed ? 'Couldn’t load this workout.' : 'Workout not found.'}</Text>
+        {failed ? <Button variant="secondary" size="md" icon="refresh" label="Try again" onPress={retry} /> : null}
+      </Page>
+    );
+  }
 
   // group sets by exercise, in the order they were done
   const groups: { exerciseId: string; sets: typeof w.sets }[] = [];

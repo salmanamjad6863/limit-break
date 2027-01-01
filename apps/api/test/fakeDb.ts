@@ -3,6 +3,17 @@ import type { PrismaClient } from '@lb/db';
 export const USER = '00000000-0000-4000-8000-000000000001';
 export const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
+/** The four tables behind a hunter card (`hunterCards`), from one short description per hunter. */
+export function cardTables(hunters: { userId: string; handle: string; level?: number; rank?: string }[]) {
+  const of = <T>(ids: string[] | undefined, map: (h: (typeof hunters)[number]) => T) => hunters.filter((h) => !ids || ids.includes(h.userId)).map(map);
+  return {
+    publicProfile: { findMany: async ({ where }: any = {}) => of(where?.userId?.in, (h) => ({ userId: h.userId, handle: h.handle, photoKey: null, photoStatus: null })) },
+    profile: { findMany: async ({ where }: any) => of(where.id.in, (h) => ({ id: h.userId, heroId: null, heroClass: null, title: null })) },
+    hunterState: { findMany: async ({ where }: any) => of(where.userId.in, (h) => ({ userId: h.userId, level: h.level ?? 5, rank: h.rank ?? 'E', str: 10, agi: 10, end: 10, vit: 10, spi: 10 })) },
+    avatarLoadout: { findMany: async () => [] as any[] },
+  };
+}
+
 /** In-memory Prisma double covering what the workout and progression services use. */
 /** Minimal Prisma `where` matcher: equality, {gte,lte}, {in}, {not}. */
 export function matches(row: any, where: any = {}): boolean {
@@ -25,12 +36,13 @@ export function fakeDb(opts: { level?: number; xp?: number; rank?: string; basel
     sessions: [] as any[],
     sets: [] as any[],
     ledger: [] as any[],
+    essence: [] as any[],
     trials: [] as any[],
     quests: [] as any[],
     records: [{ userId: USER, exerciseId: 'bench-press', e1rmKg: 90, achievedAt: new Date('2026-11-01'), setId: null }] as any[],
     notes: [] as any[],
     state: {
-      userId: USER, xp: opts.xp ?? 0, level: opts.level ?? 1, apUnspent: 0, rank: opts.rank ?? 'E', str: 10, agi: 10, end: 10, vit: 10, spi: 10,
+      userId: USER, xp: opts.xp ?? 0, essence: 0, level: opts.level ?? 1, apUnspent: 0, rank: opts.rank ?? 'E', str: 10, agi: 10, end: 10, vit: 10, spi: 10,
       streak: 0, longest: 0, shields: 2, questScale: 0.6, consecutiveFails: 0, shieldsMonth: null, penaltyDate: null, lastResolved: null, sickDates: [],
       ...(opts.streak ?? {}),
     } as any,
@@ -57,6 +69,7 @@ export function fakeDb(opts: { level?: number; xp?: number; rank?: string; basel
         const next = { ...db.state };
         for (const [k, v] of Object.entries(data)) next[k] = typeof v === 'object' && v && 'increment' in (v as any) ? db.state[k] + (v as any).increment : v;
         db.state = next;
+        return db.state;
       },
     },
     bodyMetric: { findFirst: async () => ({ weightKg: 80 }) },
@@ -64,6 +77,11 @@ export function fakeDb(opts: { level?: number; xp?: number; rank?: string; basel
       findMany: async ({ where }: any = {}) => db.records.filter((r) => matches(r, where)),
       deleteMany: async ({ where }: any) => { db.records = db.records.filter((r) => !matches(r, where)); },
       createMany: async ({ data }: any) => db.records.push(...data.map((d: any) => ({ ...d, achievedAt: d.achievedAt ?? new Date() }))),
+    },
+    essenceLedger: {
+      findUnique: async ({ where }: any) => db.essence.find((e) => e.eventId === where.eventId_reason.eventId && e.reason === where.eventId_reason.reason) ?? null,
+      aggregate: async ({ where }: any) => ({ _sum: { amount: db.essence.filter((e) => e.localDate === where.localDate && e.amount > 0).reduce((s, e) => s + e.amount, 0) } }),
+      create: async ({ data }: any) => db.essence.push(data),
     },
     xpLedger: {
       aggregate: async () => ({ _sum: { amount: db.ledger.reduce((s, l) => s + l.amount, 0) } }),

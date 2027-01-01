@@ -24,16 +24,15 @@ export default function Weight() {
       <Card>
         <TextField label="Today’s weight (kg)" placeholder={points.length ? points.at(-1)!.kg.toFixed(1) : 'e.g. 78.4'} value={kg} onChangeText={setKg} keyboardType="decimal-pad" />
         <Button size="md" icon={saved ? 'checkmark-circle' : 'checkmark'} label={saved ? 'Saved' : 'Save weigh-in'}
-          disabled={!valid || saved} loading={addWeighIn.isPending}
-          onPress={() => addWeighIn.mutate({ weightKg: Math.round(value * 10) / 10, localDate: today }, {
-            onSuccess: () => {
-              setKg('');
-              setSaved(true);
-              setTimeout(() => setSaved(false), 1200);
-            },
-          })} />
+          disabled={!valid || saved}
+          onPress={() => {
+            // in the history on tap; the save finishes in the background (a failure takes it out again and says so)
+            addWeighIn.mutate({ weightKg: Math.round(value * 10) / 10, localDate: today });
+            setKg('');
+            setSaved(true);
+            setTimeout(() => setSaved(false), 1200);
+          }} />
         <Text variant="caption" muted>Same time each morning, after the bathroom, before food. Daily ups and downs are water; the trend line is what counts.</Text>
-        {addWeighIn.isError ? <Text variant="caption" color={c.warning}>Couldn’t save the weigh-in. Try again.</Text> : null}
       </Card>
       {points.length >= 2 ? <TrendChart points={points} /> : null}
       {data && points.length ? (
@@ -71,7 +70,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   return (
     <View style={{ alignItems: 'center', flex: 1, gap: 2 }}>
       <Text variant="headline" numberOfLines={1}>{value}</Text>
-      <Text variant="caption" muted>{label}</Text>
+      <Text variant="caption" muted style={{ textAlign: 'center' }}>{label}</Text>
     </View>
   );
 }

@@ -19,4 +19,12 @@ jobs:
       - run: pnpm db:generate
       - run: pnpm db:validate
       - run: pnpm typecheck
+      - run: pnpm lint
       - run: pnpm test
+      # the deployable API bundle must build (and boot far enough to answer /health)
+      - run: pnpm --filter @lb/api build
+      - name: API boots
+        run: |
+          DATABASE_URL=postgres://u:p@127.0.0.1:1/x SUPABASE_URL=https://example.supabase.co PORT=8799 node apps/api/dist/server.js &
+          for i in $(seq 1 20); do curl -sf localhost:8799/health && exit 0; sleep 0.5; done
+          exit 1

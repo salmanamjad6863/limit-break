@@ -1,14 +1,16 @@
 import { notifications as copy, renderTemplate } from '@lb/content';
 import * as Notifications from 'expo-notifications';
-import { Platform } from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
 
 const supported = Platform.OS !== 'web';
+const REST_ID = 'rest-over';
 
 Notifications.setNotificationHandler?.({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
+  // the rest alert is for a locked phone; with the app open the timer and haptic already say it
+  handleNotification: async (n) => ({
+    shouldShowBanner: n.request.identifier !== REST_ID,
+    shouldShowList: n.request.identifier !== REST_ID,
+    shouldPlaySound: n.request.identifier !== REST_ID,
     shouldSetBadge: false,
   }),
 });
@@ -20,6 +22,15 @@ export async function requestNotificationPermission(): Promise<boolean> {
   if (current.granted) return true;
   const res = await Notifications.requestPermissionsAsync();
   return res.granted;
+}
+
+/** For settings: asks, and says what to do when reminders are blocked on the phone (they would never arrive). */
+export async function ensureRemindersAllowed(): Promise<void> {
+  if (!supported || (await requestNotificationPermission().catch(() => true))) return;
+  Alert.alert('Notifications are off', 'Your settings are saved, but reminders can’t arrive until you allow notifications for LIMITBREAK in your phone’s settings.', [
+    { text: 'Not now', style: 'cancel' },
+    { text: 'Open settings', onPress: () => void Linking.openSettings() },
+  ]);
 }
 
 const QUEST_ID = 'daily-quest';
@@ -57,4 +68,20 @@ export async function scheduleWorkoutReminders(slots: readonly { weekday: number
       trigger: { type: Notifications.SchedulableTriggerInputTypes.WEEKLY, weekday: s.weekday + 1, hour: s.hour, minute: s.minute },
     });
   }
+}
+
+let restTurn = 0;
+/** "Rest is over" when the phone is locked or another app is open. Never asks for permission; null clears it. */
+export async function scheduleRestAlert(rest: { until: number; next: string } | null): Promise<void> {
+  if (!supported) return;
+  const turn = ++restTurn;
+  await Notifications.cancelScheduledNotificationAsync(REST_ID).catch(() => {});
+  if (!rest || rest.until - Date.now() < 3000) return;
+  const perm = await Notifications.getPermissionsAsync().catch(() => null);
+  if (!perm?.granted || turn !== restTurn) return; // skipped or changed meanwhile
+  await Notifications.scheduleNotificationAsync({
+    identifier: REST_ID,
+    content: { title: 'Rest is over', body: `Up next: ${rest.next}`, sound: true },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(rest.until) },
+  }).catch(() => {});
 }

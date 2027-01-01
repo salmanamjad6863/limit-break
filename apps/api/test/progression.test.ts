@@ -27,6 +27,9 @@ describe('Rank Trials API', () => {
     expect(db.state.xp).toBe(3500);
     expect(db.ledger[0]).toMatchObject({ amount: 300, reason: 'rankTrial' });
     expect(db.trials).toHaveLength(1);
+    // D-rank promotion bonus is paid once and ignores the 60/day Essence cap
+    expect(db.essence[0]).toMatchObject({ amount: 100, reason: 'rankReward:D' });
+    expect(db.state.essence).toBe(100);
   });
 
   it('failing starts a 7-day cooldown, and replays are idempotent', async () => {
@@ -52,5 +55,19 @@ describe('Rank Trials API', () => {
     expect(j.trial).toMatchObject({ target: 'D', eligible: true });
     expect(j.sources.END).toBe('measured');
     expect(j.stats.STR).toBeGreaterThan(40);
+  });
+
+  it('opening the profile stores the stats once, not on every visit', async () => {
+    const { db, prisma } = fakeDb({ level: 10 });
+    let writes = 0;
+    const states = prisma.hunterState as any;
+    const update = states.update;
+    states.update = async (a: any) => { writes++; return update(a); };
+    const get = async () => (await (await app(prisma).request('/progression', { headers: { Authorization: 'Bearer x' } })).json()) as any;
+    const first = await get();
+    expect(writes).toBe(1);
+    expect(db.state.str).toBe(first.stats.STR);
+    expect((await get()).stats.STR).toBeCloseTo(first.stats.STR, 2);
+    expect(writes).toBe(1);
   });
 });

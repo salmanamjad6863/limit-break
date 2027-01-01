@@ -6,6 +6,7 @@ function avatarDb() {
   const owned: { userId: string; cosmeticId: string; acquiredAt: Date }[] = [];
   let loadout: any = null;
   const ledger: any[] = [];
+  const earned: { achievementId: string; tier: number }[] = [];
   const state = { userId: USER, rank: 'E', essence: 100, streak: 0 };
   const prisma: any = {
     profile: { findUnique: async () => ({ id: USER, timezone: 'UTC', heroClass: 'HYBRID' }) },
@@ -17,6 +18,7 @@ function avatarDb() {
         return { ...state };
       },
     },
+    achievementUnlock: { findMany: async () => earned },
     cosmeticOwned: {
       findMany: async ({ where }: any) => owned.filter((o) => o.userId === where.userId),
       findUnique: async ({ where }: any) =>
@@ -66,7 +68,7 @@ function avatarDb() {
     },
     $transaction: async (fn: any) => fn(prisma),
   };
-  return { prisma, owned, state, get loadout() { return loadout; } };
+  return { prisma, owned, state, earned, get loadout() { return loadout; } };
 }
 
 const auth = { Authorization: 'Bearer test' };
@@ -79,7 +81,7 @@ describe('avatar forge', () => {
     const app = appOf(prisma);
     const res = await app.request('/avatar', { headers: auth });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.essence).toBe(100);
     expect(body.loadout.body).toBe('body-standard');
     expect(body.catalog.some((c: any) => c.id === 'body-standard' && c.owned)).toBe(true);
@@ -96,7 +98,7 @@ describe('avatar forge', () => {
       body: JSON.stringify({ cosmeticId: 'hair-wind', spendId }),
     });
     expect(buy1.status).toBe(200);
-    expect((await buy1.json()).catalog.find((c: any) => c.id === 'hair-wind').owned).toBe(true);
+    expect(((await buy1.json()) as any).catalog.find((c: any) => c.id === 'hair-wind').owned).toBe(true);
     expect(state.essence).toBe(60);
 
     const buy2 = await app.request('/avatar/buy', {
@@ -111,7 +113,7 @@ describe('avatar forge', () => {
       body: JSON.stringify({ slot: 'hair', cosmeticId: 'hair-wind' }),
     });
     expect(equip.status).toBe(200);
-    expect((await equip.json()).loadout.hair).toBe('hair-wind');
+    expect(((await equip.json()) as any).loadout.hair).toBe('hair-wind');
   });
 
   it('blocks rank-locked cosmetics', async () => {
@@ -124,5 +126,21 @@ describe('avatar forge', () => {
     });
     expect(res.status).toBe(403);
   });
-});
 
+  it('frames and auras from achievements: never sold, granted once the tier is earned, then equippable', async () => {
+    const { prisma, earned } = avatarDb();
+    const app = appOf(prisma);
+    const json = { ...auth, 'Content-Type': 'application/json' };
+    const me = async () => (await (await app.request('/avatar', { headers: auth })).json()) as any;
+    const laurel = (await me()).catalog.find((c: any) => c.id === 'frame-laurel-gold');
+    expect(laurel).toMatchObject({ owned: false, lockedReason: 'Earn Iron Will Gold', style: 'laurel', unlock: { achievement: 'iron-will', tier: 2 } });
+    expect((await app.request('/avatar/buy', { method: 'POST', headers: json, body: JSON.stringify({ cosmeticId: 'frame-laurel-gold', spendId: uuid(44) }) })).status).toBe(403);
+    earned.push({ achievementId: 'iron-will', tier: 2 });
+    expect((await me()).catalog.find((c: any) => c.id === 'frame-laurel-gold')).toMatchObject({ owned: true, lockedReason: null });
+    const eq = await app.request('/avatar/equip', { method: 'PUT', headers: json, body: JSON.stringify({ slot: 'frame', cosmeticId: 'frame-laurel-gold' }) });
+    expect(((await eq.json()) as any).loadout.frame).toBe('frame-laurel-gold');
+    // "None": no frame at all
+    const none = await app.request('/avatar/equip', { method: 'PUT', headers: json, body: JSON.stringify({ slot: 'frame', cosmeticId: null }) });
+    expect(((await none.json()) as any).loadout.frame).toBeNull();
+  });
+});

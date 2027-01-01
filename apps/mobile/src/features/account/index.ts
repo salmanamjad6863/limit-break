@@ -2,6 +2,7 @@
  * Data export and permanent account deletion (App Store 5.1.1(v), Google Play, GDPR).
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { File, Paths } from 'expo-file-system';
 import { Platform, Share } from 'react-native';
 import { useLocalHunter } from '@/features/progression/localHunter';
 import { useProgress } from '@/features/progression/progressStore';
@@ -11,6 +12,7 @@ import { signOut, useSession } from '@/features/session';
 import { SIGNED_OUT_FLAG } from '@/features/session/auth';
 import { useTraining } from '@/features/training/store';
 import { api, unwrap } from '@/lib/api';
+import { ONLINE_ONLY } from '@/lib/query';
 import { storage } from '@/lib/storage';
 import { supabase } from '@/lib/supabase';
 import { clearLocalData } from './localData';
@@ -37,7 +39,17 @@ async function shareJson(json: string) {
     URL.revokeObjectURL(url);
     return;
   }
-  await Share.share({ title: 'LIMITBREAK data export', message: json });
+  const title = 'LIMITBREAK data export';
+  // Android's share sheet takes text only without another native module
+  if (Platform.OS !== 'ios') return void (await Share.share({ title, message: json }));
+  const file = new File(Paths.cache, 'limitbreak-export.json');
+  try {
+    file.create({ overwrite: true });
+    file.write(json);
+    await Share.share({ title, url: file.uri });
+  } finally {
+    if (file.exists) file.delete(); // a full copy of someone's health data must not stay in the cache
+  }
 }
 
 export function useAccountActions() {
@@ -45,6 +57,7 @@ export function useAccountActions() {
   const qc = useQueryClient();
 
   const exportData = useMutation({
+    ...ONLINE_ONLY,
     mutationFn: async () => {
       const data = status === 'signedIn' ? await unwrap<object>(await api.me.export.$get()) : localExport();
       await shareJson(JSON.stringify(data, null, 2));
@@ -52,6 +65,7 @@ export function useAccountActions() {
   });
 
   const deleteAccount = useMutation({
+    ...ONLINE_ONLY,
     mutationFn: async () => {
       if (status === 'signedIn') {
         await unwrap(await api.me.$delete({ json: { confirm: 'DELETE' } }));
@@ -71,8 +85,8 @@ export function useAccountActions() {
   const unsynced = () => qc.getMutationCache().getAll().some((m) => m.state.isPaused || m.state.status === 'pending');
 
   // Local data and cache are wiped by the session listener on SIGNED_OUT (useAuthBootstrap).
-  const signOutHere = useMutation({ mutationFn: () => signOut('local') });
-  const signOutEverywhere = useMutation({ mutationFn: () => signOut('global') });
+  const signOutHere = useMutation({ ...ONLINE_ONLY, mutationFn: () => signOut('local') });
+  const signOutEverywhere = useMutation({ ...ONLINE_ONLY, mutationFn: () => signOut('global') });
 
   return { exportData, deleteAccount, signOutHere, signOutEverywhere, unsynced };
 }

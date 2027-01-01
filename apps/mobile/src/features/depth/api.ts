@@ -6,8 +6,10 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '@/features/session';
 import { unwrapCommunity } from '@/features/community/api';
+import { Alert } from 'react-native';
 import { api } from '@/lib/api';
 import { newId } from '@/lib/id';
+import { ONLINE_ONLY, retryUpTo } from '@/lib/query';
 
 export const depthKeys = {
   all: ['depth'] as const,
@@ -31,6 +33,7 @@ export function useMeasurements() {
 export function useUpsertMeasurement() {
   const qc = useQueryClient();
   return useMutation({
+    ...ONLINE_ONLY,
     mutationFn: async (input: Omit<MeasurementInput, 'id'> & { id?: string }) =>
       unwrapCommunity(await api.depth.measurements.$post({ json: { id: input.id ?? newId(), ...input } })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: depthKeys.measurements }),
@@ -56,6 +59,7 @@ export function useAwakeningPair() {
 export function useCreateProgressPhoto() {
   const qc = useQueryClient();
   return useMutation({
+    ...ONLINE_ONLY,
     mutationFn: async (input: Omit<CreateProgressPhotoInput, 'id' | 'storageKey'> & { uri: string }) => {
       const id = newId();
       const signed = await unwrapCommunity<SignProgressPhotoResponse>(await api.depth.photos.sign.$post({ json: { id } }));
@@ -79,8 +83,30 @@ export function useCreateProgressPhoto() {
 export function useDeleteProgressPhoto() {
   const qc = useQueryClient();
   return useMutation({
+    ...ONLINE_ONLY,
     mutationFn: async (id: string) => unwrapCommunity(await api.depth.photos[':id'].$delete({ param: { id } })),
-    onSuccess: () => {
+    // the photo disappears on tap (grid and Awakening pair); a failure brings it back
+    onMutate: async (id: string) => {
+      await qc.cancelQueries({ queryKey: depthKeys.photos });
+      await qc.cancelQueries({ queryKey: depthKeys.awakening });
+      const photos = qc.getQueryData<ProgressPhotosResponse>(depthKeys.photos);
+      const pair = qc.getQueryData<AwakeningPairDto>(depthKeys.awakening);
+      if (photos) qc.setQueryData<ProgressPhotosResponse>(depthKeys.photos, { ...photos, photos: photos.photos.filter((p) => p.id !== id) });
+      if (pair && (pair.before?.id === id || pair.after?.id === id)) {
+        qc.setQueryData<AwakeningPairDto>(depthKeys.awakening, {
+          before: pair.before?.id === id ? null : pair.before, after: pair.after?.id === id ? null : pair.after, source: 'incomplete',
+        });
+      }
+      return () => {
+        qc.setQueryData(depthKeys.photos, photos);
+        qc.setQueryData(depthKeys.awakening, pair);
+      };
+    },
+    onError: (_e, _v, undo) => {
+      undo?.();
+      Alert.alert('Photo not deleted', 'Check your connection and try again.');
+    },
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: depthKeys.photos });
       void qc.invalidateQueries({ queryKey: depthKeys.awakening });
     },
@@ -108,7 +134,14 @@ export function useDeleteMealTemplate() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => unwrapCommunity(await api.depth['meal-templates'][':id'].$delete({ param: { id } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: depthKeys.templates }),
+    onMutate: async (id: string) => {
+      await qc.cancelQueries({ queryKey: depthKeys.templates });
+      const prev = qc.getQueryData<{ templates: MealTemplateDto[] }>(depthKeys.templates);
+      if (prev) qc.setQueryData<{ templates: MealTemplateDto[] }>(depthKeys.templates, { ...prev, templates: prev.templates.filter((t) => t.id !== id) });
+      return () => qc.setQueryData(depthKeys.templates, prev);
+    },
+    onError: (_e, _v, undo) => undo?.(),
+    onSettled: () => void qc.invalidateQueries({ queryKey: depthKeys.templates }),
   });
 }
 
@@ -116,7 +149,7 @@ export function useApplyMealTemplate() {
   const qc = useQueryClient();
   return useMutation({
     // the caller stamps applyId once per tap; retries reuse it so the server adds nothing twice
-    retry: 2,
+    retry: retryUpTo(2),
     mutationFn: async (i: { id: string; toDate: string; applyId: string }) =>
       unwrapCommunity<ApplyMealTemplateResponse>(await api.depth['meal-templates'][':id'].apply.$post({
         param: { id: i.id },

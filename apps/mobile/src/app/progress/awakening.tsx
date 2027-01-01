@@ -2,20 +2,22 @@ import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { View } from 'react-native';
 import { useAwakeningPair } from '@/features/depth';
+import { loadFailed } from '@/lib/query';
 import { useTheme } from '@/theme';
-import { Button, Card, Icon, Page, ScreenHeader, Text } from '@/ui';
+import { Button, Card, Icon, LoadState, Page, ScreenHeader, Text } from '@/ui';
 
 /** Side-by-side Before / After (SYSTEMS.md §6.1). Private only. */
 export default function AwakeningFrameScreen() {
   const { c, spacing, radius } = useTheme();
-  const { data, isLoading } = useAwakeningPair();
+  const pair = useAwakeningPair();
+  const { data } = pair;
   const incomplete = data?.source === 'incomplete' || (!data?.before && !data?.after);
 
   return (
     <Page header={<ScreenHeader title="Awakening" />}>
       <Text variant="callout" dim>Your private Before / After. Tag photos as Before and After, or take two Progress shots.</Text>
-      {isLoading ? <Text dim>Loading…</Text> : null}
-      {incomplete && !isLoading ? (
+      {!data && pair.isEnabled ? <LoadState failed={loadFailed(pair)} onRetry={() => void pair.refetch()} what="your photos" /> : null}
+      {incomplete && (data || !pair.isEnabled) ? (
         <Card>
           <Text variant="headline">Not enough photos yet</Text>
           <Text variant="callout" dim>Add a Before and an After (or two Progress photos) in your vault.</Text>

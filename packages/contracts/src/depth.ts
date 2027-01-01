@@ -105,7 +105,7 @@ export type TemplateMeal = z.infer<typeof TemplateMeal>;
 export const MealTemplateItem = z.object({
   foodId: z.string().min(1).max(120),
   grams: z.number().positive().max(5000),
-  servingLabel: z.string().max(40).nullable().optional(),
+  servingLabel: z.string().max(100).nullable().optional(),
 });
 export type MealTemplateItem = z.infer<typeof MealTemplateItem>;
 

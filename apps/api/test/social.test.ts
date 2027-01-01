@@ -2,12 +2,12 @@ import { nextLeagueTier, pairKey, raidBossHp } from '@lb/engine';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 import {
-  duelScores, ensureLeagueMembership, giftShield, listConversations, listMessages, markConversationRead, settleLeagueWeek, startingTier, GUILD_MAX, guildHasRoom, joinGuild, liveFriendStreak, mondayOf, monthKey, nextFriendStreak, raidState,
+  createGuild, listGuilds, duelScores, ensureLeagueMembership, replyPreview, REPLY_UNAVAILABLE, giftShield, listConversations, listMessages, markConversationRead, settleLeagueWeek, startingTier, GUILD_MAX, guildHasRoom, joinGuild, liveFriendStreak, mondayOf, monthKey, nextFriendStreak, raidState,
   shieldGiftedIn, SHIELD_CAP, weeklyTotals,
 } from '../src/modules/social/service';
 import { duelWinner } from '@lb/engine';
 import { onDailyQuestComplete } from '../src/modules/social/hooks';
-import { uuid } from './fakeDb';
+import { cardTables, uuid } from './fakeDb';
 
 const NOW = new Date('2026-11-18T12:00:00Z'); // a Wednesday
 const ME = uuid(1);
@@ -131,7 +131,7 @@ describe('friend streak', () => {
 });
 
 /** Just enough Prisma for the community viewer + the social service paths under test. */
-function socialFake(opts: { members?: number; shields?: number; mutual?: boolean } = {}) {
+function socialFake(opts: { members?: number; shields?: number; mutual?: boolean; rank?: string } = {}) {
   const db = {
     members: Array.from({ length: opts.members ?? 0 }, (_, i) => ({ guildId: uuid(500), userId: uuid(1000 + i), role: 'member' })),
     gifts: [] as any[],
@@ -140,12 +140,15 @@ function socialFake(opts: { members?: number; shields?: number; mutual?: boolean
   const guild = { id: uuid(500), name: 'Iron Court', code: 'IRON42', isPublic: true, language: null, timezone: 'UTC', leaderId: uuid(1000), createdAt: NOW };
   const prisma: any = {
     profile: {
-      findUnique: async () => ({ createdAt: new Date('2026-01-01'), birthDate: new Date('1995-05-05'), timezone: 'UTC', state: { level: 12, rank: 'D' } }),
+      findUnique: async () => ({ createdAt: new Date('2026-01-01'), birthDate: new Date('1995-05-05'), timezone: 'UTC', state: { level: 12, rank: opts.rank ?? 'D' } }),
     },
     publicProfile: { findUnique: async () => ({ userId: ME, handle: 'kaze', isPublic: true, bio: null }) },
     workoutSession: { count: async () => 10 },
     $queryRaw: async () => [{ n: 0 }],
-    guild: { findUnique: async ({ where }: any) => (where.code === guild.code ? guild : null) },
+    guild: {
+      findUnique: async ({ where }: any) => (where.code === guild.code ? guild : null),
+      create: async ({ data }: any) => ({ ...data, createdAt: NOW }),
+    },
     guildMember: {
       findUnique: async ({ where }: any) => db.members.find((m) => m.userId === where.userId) ?? null,
       count: async () => db.members.length,
@@ -194,6 +197,27 @@ describe('guilds', () => {
     const again = await joinGuild(f.ctx, { code: 'IRON42' });
     expect(again.memberCount).toBe(4);
     expect(f.db.members.filter((m) => m.userId === ME)).toHaveLength(1);
+  });
+
+  it('founding a guild needs D-Rank; joining one doesn’t', async () => {
+    const input = { id: uuid(600), name: 'Night Shift', isPublic: true, language: null, timezone: 'UTC' };
+    const e = socialFake({ rank: 'E' });
+    await expect(createGuild(e.ctx, input)).rejects.toMatchObject({ status: 403, message: expect.stringMatching(/D-Rank/) });
+    expect(e.db.members).toHaveLength(0);
+    await expect(joinGuild(socialFake({ members: 3, rank: 'E' }).ctx, { code: 'IRON42' })).resolves.toMatchObject({ myRole: 'member' });
+    for (const rank of ['D', 'S', 'SOVEREIGN']) {
+      await expect(createGuild(socialFake({ rank }).ctx, input)).resolves.toMatchObject({ name: 'Night Shift', myRole: 'leader' });
+    }
+  });
+
+  it('under-18s (and unknown ages) aren’t shown public guilds', async () => {
+    const list = (birthDate: Date | null) => listGuilds({
+      prisma: { profile: { findUnique: async () => ({ birthDate }) }, guild: { findMany: async () => [{ id: uuid(500), name: 'Iron Court', code: 'IRON42', isPublic: true, language: null, timezone: 'UTC', _count: { members: 3 } }] } } as any,
+      userId: ME, isGuest: false,
+    });
+    expect((await list(new Date('1995-05-05'))).guilds).toHaveLength(1);
+    expect((await list(new Date(Date.now() - 15 * 365 * 86_400_000))).guilds).toEqual([]);
+    expect((await list(null)).guilds).toEqual([]);
   });
 
   it('unknown codes are 404', async () => {
@@ -357,7 +381,7 @@ describe('league settlement and tier placement', () => {
 function dmFake(readAtA: Date | null = null, readAtB: Date | null = null) {
   const [userA, userB] = pairKey(ME, FRIEND);
   const db: any = {
-    convo: { id: uuid(70), userA, userB, status: 'open', readAtA, readAtB },
+    convo: { id: uuid(70), userA, userB, status: 'open', readAtA, readAtB, lastMessageAt: new Date('2026-11-18T11:45:00Z') as Date | null },
     messages: [
       { id: uuid(71), conversationId: uuid(70), senderId: FRIEND, body: 'old', status: 'visible', createdAt: new Date('2026-11-18T09:00:00Z') },
       { id: uuid(72), conversationId: uuid(70), senderId: FRIEND, body: 'new', status: 'visible', createdAt: new Date('2026-11-18T11:00:00Z') },
@@ -372,14 +396,19 @@ function dmFake(readAtA: Date | null = null, readAtB: Date | null = null) {
       findUnique: async ({ where }: any) => (where.id === db.convo.id ? db.convo : null),
       update: async ({ data }: any) => Object.assign(db.convo, data),
     },
-    publicProfile: {
-      findMany: async () => [{ userId: FRIEND, handle: 'rin', profile: { heroId: null, heroClass: null, state: { level: 5, rank: 'E', str: 10, agi: 10, end: 10, vit: 10, spi: 10 } } }],
-    },
+    ...cardTables([{ userId: FRIEND, handle: 'rin' }]),
     message: {
       findFirst: async () => db.messages.filter((m: any) => m.status === 'visible' || m.senderId === ME).at(-1) ?? null,
-      count: async ({ where }: any) =>
-        db.messages.filter((m: any) => m.senderId === where.senderId && m.status === where.status && (!where.createdAt || m.createdAt > where.createdAt.gt)).length,
-      findMany: async () => [...db.messages].reverse(),
+      groupBy: async ({ where }: any) => where.OR.flatMap((t: any) => {
+        const n = db.messages.filter((m: any) => m.conversationId === t.conversationId && m.senderId === t.senderId && m.status === where.status && (!t.createdAt || m.createdAt > t.createdAt.gt)).length;
+        return n ? [{ conversationId: t.conversationId, _count: { _all: n } }] : [];
+      }),
+      // the inbox asks for exact (thread, lastMessageAt) pairs; a thread asks for its page
+      findMany: async ({ where }: any) => {
+        const pairs = where.AND?.[1]?.OR;
+        const shown = db.messages.filter((m: any) => m.status === 'visible' || m.senderId === ME);
+        return pairs ? shown.filter((m: any) => pairs.some((t: any) => +t.createdAt === +m.createdAt)) : [...db.messages].reverse();
+      },
     },
   };
   return { db, prisma, ctx: { prisma, userId: ME, isGuest: false } as any };
@@ -400,6 +429,23 @@ describe('DM unread', () => {
     expect((await listConversations(peerRead.ctx)).conversations[0]!.unread).toBe(2);
   });
 
+  it('previews the newest message I can see, even when the peer’s newest is held for review', async () => {
+    const f = dmFake();
+    expect((await listConversations(f.ctx)).conversations[0]).toMatchObject({ lastBody: 'mine', lastAt: '2026-11-18T11:45:00.000Z' });
+    f.db.messages.pop();
+    f.db.convo.lastMessageAt = new Date('2026-11-18T11:30:00Z'); // the held one
+    f.prisma.message.findFirst = async () => f.db.messages[1];
+    expect((await listConversations(f.ctx)).conversations[0]).toMatchObject({ lastBody: 'new' });
+  });
+
+  it('re-checking an open thread with nothing new writes no read marker', async () => {
+    const f = dmFake();
+    const read = new Date('2026-11-18T12:00:00Z');
+    f.db.convo[myKey()] = read;
+    await listMessages(f.ctx, f.db.convo.id, undefined, new Date('2026-11-18T12:05:00Z'));
+    expect(f.db.convo[myKey()]).toBe(read);
+  });
+
   it('markConversationRead sets only my marker; unread drops to 0', async () => {
     const f = dmFake();
     const now = new Date('2026-11-18T12:00:00Z');
@@ -416,6 +462,44 @@ describe('DM unread', () => {
     expect(f.db.convo[myKey()]).toEqual(now);
     await expect(markConversationRead({ ...f.ctx, userId: uuid(99) }, f.db.convo.id)).rejects.toMatchObject({ status: 404 });
     await expect(markConversationRead(f.ctx, uuid(98))).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('message replies', () => {
+  const cards = new Map<string, any>([[FRIEND, { handle: 'rin' }], [ME, { handle: 'me' }]]);
+  const t = (over: Partial<{ id: string; body: string; status: string; authorId: string }> = {}) =>
+    ({ id: uuid(80), body: 'hello', status: 'visible', authorId: FRIEND, ...over });
+
+  it('previews visible targets with the author handle and truncates to 140 chars', () => {
+    expect(replyPreview(t(), ME, new Set(), cards)).toEqual({ id: uuid(80), body: 'hello', authorHandle: 'rin', mine: false });
+    const long = replyPreview(t({ body: 'x'.repeat(300) }), ME, new Set(), cards)!;
+    expect([...long.body].length).toBe(140);
+    expect(long.body.endsWith('…')).toBe(true);
+    expect(replyPreview(t({ authorId: ME, status: 'pending' }), ME, new Set(), cards)).toMatchObject({ body: 'hello', authorHandle: 'me', mine: true });
+    expect(replyPreview(t({ authorId: uuid(55) }), ME, new Set(), cards)!.authorHandle).toBeNull();
+    expect(replyPreview(null, ME, new Set(), cards)).toBeNull();
+  });
+
+  it('collapses held, hidden and blocked targets to "Message unavailable"', () => {
+    for (const target of [t({ status: 'pending' }), t({ status: 'hidden' })]) {
+      expect(replyPreview(target, ME, new Set(), cards)).toEqual({ id: uuid(80), body: REPLY_UNAVAILABLE, authorHandle: null, mine: false });
+    }
+    expect(replyPreview(t(), ME, new Set([FRIEND]), cards)!.body).toBe(REPLY_UNAVAILABLE);
+  });
+
+  it('listMessages attaches replyTo from the included row', async () => {
+    const f = dmFake();
+    const old = f.db.messages[0];
+    const held = f.db.messages[2];
+    f.db.messages.push(
+      { id: uuid(75), conversationId: uuid(70), senderId: ME, body: 're: old', status: 'visible', createdAt: new Date('2026-11-18T11:50:00Z'), replyToId: old.id, replyTo: old },
+      { id: uuid(76), conversationId: uuid(70), senderId: ME, body: 're: held', status: 'visible', createdAt: new Date('2026-11-18T11:55:00Z'), replyToId: held.id, replyTo: held },
+    );
+    const { messages } = await listMessages(f.ctx, f.db.convo.id, undefined, new Date('2026-11-18T12:00:00Z'));
+    const byId = new Map(messages.map((m) => [m.id, m]));
+    expect(byId.get(uuid(75))!.replyTo).toEqual({ id: old.id, body: 'old', authorHandle: 'rin', mine: false });
+    expect(byId.get(uuid(76))!.replyTo).toEqual({ id: held.id, body: REPLY_UNAVAILABLE, authorHandle: null, mine: false });
+    expect(byId.get(uuid(71))!.replyTo).toBeNull();
   });
 });
 

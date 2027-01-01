@@ -1,0 +1,13 @@
+**/node_modules
+**/dist
+**/.turbo
+**/.expo
+**/.env
+**/.env.*
+!**/.env.example
+apps/mobile/ios
+apps/mobile/android
+apps/mobile/public
+tools
+coverage
+.git

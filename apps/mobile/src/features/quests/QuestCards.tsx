@@ -52,7 +52,7 @@ export function StreakHero({ streak, date, clearedToday, nextMilestone, penalty 
               <Text variant="heading" dim>{streak.current === 1 ? 'day' : 'days'}</Text>
             </View>
             <Text variant="caption" dim>
-              {penalty ? 'At risk: clear the Penalty Zone today' : streak.current === 0 ? 'Clear today’s quest to start your streak' : `Best ${streak.longest} · keep it alive today`}
+              {penalty ? 'At risk: clear the Penalty Zone today' : streak.current === 0 ? 'Clear today’s quest to start your streak' : clearedToday ? `Best ${streak.longest} · today is safe` : `Best ${streak.longest} · keep it alive today`}
             </Text>
           </View>
           <View style={{ alignItems: 'center', gap: 4 }}>
