@@ -4,7 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { View } from 'react-native';
-import { useFeature } from '@/features/paywall';
+import { openPaywall, useCanSell, useFeature } from '@/features/paywall';
 import {
   catalog, exerciseName, programById, useChangeLevel, usePersonalContext, useTraining, useTrainingProfile, workoutTypes,
 } from '@/features/training';
@@ -31,6 +31,7 @@ export default function ProgramDetail() {
   const setProgram = useSetProgram();
   const { changeLevel, isPending } = useChangeLevel();
   const allPrograms = useFeature('allPrograms').enabled;
+  const canSell = useCanSell();
   const [level, setLevel] = useState<Experience>(profile.experience);
   const [week, setWeek] = useState(1);
 
@@ -71,7 +72,7 @@ export default function ProgramDetail() {
         isActive ? (
           <Button variant="secondary" icon="checkmark-circle" label="Your current program" onPress={() => router.dismissTo('/train')} />
         ) : locked ? (
-          <Button variant="secondary" icon="lock-closed" label="Part of Premium" disabled onPress={() => {}} />
+          <Button icon="lock-closed" label={canSell ? 'Unlock with Awakened' : 'Part of Awakened'} disabled={!canSell} onPress={() => openPaywall('feature', 'allPrograms')} />
         ) : (
           <Button label="Start this program" icon="play" onPress={() => { setProgram(p.id); router.dismissTo('/train'); }} />
         )

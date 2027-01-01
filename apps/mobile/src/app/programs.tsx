@@ -1,7 +1,6 @@
 import { workoutTypes, starterProgramIds } from '@lb/content';
 import { router } from 'expo-router';
 import { View } from 'react-native';
-import { useState } from 'react';
 import { useFeature } from '@/features/paywall';
 import { rankedPrograms, useTraining, useTrainingProfile } from '@/features/training';
 import { useTheme } from '@/theme';
@@ -18,7 +17,6 @@ export default function ProgramsScreen() {
   const recommended = ranked[0]?.program.id;
   // SYSTEMS.md §7.1: the gate is real but open while PAYWALL_ENABLED=false
   const allPrograms = useFeature('allPrograms').enabled;
-  const [lockedTap, setLockedTap] = useState<string | null>(null);
 
   return (
     <Page header={<ScreenHeader title="Programs" />}>
@@ -46,17 +44,14 @@ export default function ProgramsScreen() {
             <PressableScale
               haptic="press"
               accessibilityRole="button"
-              accessibilityLabel={`${p.name}${locked ? ', Premium' : ''}`}
-              onPress={() => {
-                if (locked) return setLockedTap(p.id);
-                router.push(`/program/${p.id}`);
-              }}>
+              accessibilityLabel={`${p.name}${locked ? ', part of Awakened' : ''}`}
+              onPress={() => router.push(`/program/${p.id}`)}>
               <Card tint={isActive ? c.accent : undefined} style={isActive ? { borderColor: `${c.accent}80` } : undefined}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[2], flexWrap: 'wrap' }}>
                   {type ? <Pill icon={type.icon as never} label={type.name} color={type.color} /> : null}
                   {p.id === recommended ? <Pill icon="sparkles" label="Recommended" color={c.accentGlow} /> : null}
                   {isActive ? <Pill icon="checkmark-circle" label="Active" color={c.success} /> : null}
-                  {locked ? <Pill icon="lock-closed" label="Premium" color={c.warning} /> : null}
+                  {locked ? <Pill icon="lock-closed" label="Awakened" color={c.accentGlow} /> : null}
                 </View>
                 <Text variant="headline">{p.name}</Text>
                 <Text variant="callout" dim>{p.summary}</Text>
@@ -66,7 +61,6 @@ export default function ProgramsScreen() {
                   <Meta icon="location-outline" text={p.locations.map((l) => LOC[l]).join(' · ')} />
                 </View>
                 <Text variant="caption" muted>{p.days.map((d) => d.name).join('  ·  ')}</Text>
-                {lockedTap === p.id ? <Text variant="caption" color={c.warning}>Part of Premium. The free programs above cover every level and setting.</Text> : null}
               </Card>
             </PressableScale>
           </Appear>

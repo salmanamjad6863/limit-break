@@ -1,12 +1,13 @@
 import { achievementById, cosmetics } from '@lb/content';
-import { describeTier, RANK_REWARDS, tierName, tierXp } from '@lb/engine';
+import { crossesOfferLevel, describeTier, RANK_REWARDS, tierName, tierXp } from '@lb/engine';
 import { rankColor } from '@lb/tokens';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, ZoomIn } from 'react-native-reanimated';
+import { openPaywall, useCanSell, useSubscription } from '@/features/paywall';
 import { haptics } from '@/lib/haptics';
 import { useTheme } from '@/theme';
-import { Text } from '@/ui';
+import { Button, Text } from '@/ui';
 import { AchievementBadge, ParticleBurst, RankEmblem, TIER_METAL } from '@/ui/fx';
 import type { IconName } from '@/ui';
 import { CountUp, GlitchText, TypewriterText } from '@/ui/motion';
@@ -58,6 +59,8 @@ export function CinematicOverlay() {
   const dismiss = useCelebrations((s) => s.dismiss);
   const { width, height } = useWindowDimensions();
   const { c, spacing } = useTheme();
+  const canSell = useCanSell();
+  const plan = useSubscription().status;
   const [burst, setBurst] = useState(0);
   const [burstFor, setBurstFor] = useState<typeof current | null>(null);
   // a new celebration fires one particle burst (counted during render, not in the effect)
@@ -73,6 +76,7 @@ export function CinematicOverlay() {
   if (!current) return null;
   const copy = copyFor(current);
   const color = copy.color ?? c.accentGlow;
+  const offer = canSell && plan === 'free' && current.type === 'levelUp' && crossesOfferLevel(current.from, current.to);
 
   return (
     <Animated.View
@@ -108,6 +112,12 @@ export function CinematicOverlay() {
           <Text variant="micro" color={c.textMuted}>TAP TO CONTINUE</Text>
         </Animated.View>
       </Pressable>
+      {/* beside the full-screen button, not inside it, so screen readers can reach it */}
+      {offer ? (
+        <Animated.View entering={FadeIn.delay(1400)} pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: spacing[16] + spacing[8], alignItems: 'center' }}>
+          <Button size="md" variant="secondary" icon="sparkles" label="See what Awakened adds" onPress={() => { dismiss(); openPaywall('level10'); }} />
+        </Animated.View>
+      ) : null}
     </Animated.View>
   );
 }

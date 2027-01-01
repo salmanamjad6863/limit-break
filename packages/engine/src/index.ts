@@ -16,3 +16,4 @@ export * from './training/personalize';
 export * from './training/routine';
 export * from './quests/challenge';
 export * from './progression/achievements';
+export * from './subscription';

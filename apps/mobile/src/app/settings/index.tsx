@@ -2,6 +2,7 @@ import { heroes } from '@lb/content';
 import { router } from 'expo-router';
 import { Linking, Platform } from 'react-native';
 import { AccountSection } from '@/features/account/AccountSection';
+import { planLabel, useSubscription } from '@/features/paywall';
 import { useMe } from '@/features/progression';
 import { useCommunityMe } from '@/features/community/api';
 import { useToday, useTrainingProfile } from '@/features/training';
@@ -27,7 +28,7 @@ export default function SettingsHome() {
   const days = today.weekdays?.length ? formatDays(today.weekdays) : formatDays(profile.weekdays ?? []);
   const time = profile.workoutTime ? `Reminders ${profile.workoutTime}` : 'No workout reminder';
   const quest = me?.notificationsOptIn === false ? 'Daily Quest off' : me?.questTime ? `Daily Quest ${me.questTime}` : 'Daily Quest';
-  const plan = 'Free';
+  const plan = planLabel(useSubscription());
 
   return (
     <Page header={<ScreenHeader title="Settings" />}>

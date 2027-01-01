@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { firstGate, useFirstGate } from '@/features/onboarding/firstGate';
+import { enterWithOffer, useCanSell } from '@/features/paywall';
 import { progressionKeys, useMe } from '@/features/progression';
 import { useQuests } from '@/features/quests';
 import { useSession } from '@/features/session';
@@ -59,6 +60,9 @@ export default function FirstWin() {
     }
     setReminders('on');
   };
+
+  const canSell = useCanSell();
+  const enter = () => (completed && canSell ? enterWithOffer() : router.replace('/'));
 
   const slots = quests?.daily ? quests.daily.slots.length : 0;
 
@@ -133,7 +137,7 @@ export default function FirstWin() {
             {!completed && quests?.daily ? (
               <Button label="Finish the quest" icon="play" onPress={() => router.replace(`/workout/quest/${quests.daily.id}?first=1`)} />
             ) : null}
-            <Button variant={completed ? 'primary' : 'ghost'} label={completed ? 'Enter the System' : 'Later'} onPress={() => router.replace('/')} />
+            <Button variant={completed ? 'primary' : 'ghost'} label={completed ? 'Enter the System' : 'Later'} onPress={enter} />
           </Appear>
         </ScrollView>
       </SafeAreaView>

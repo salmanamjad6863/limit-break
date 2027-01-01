@@ -151,6 +151,7 @@ function Bootstrap() {
           <Stack.Screen name="first-gate" options={{ animation: 'fade', gestureEnabled: false }} />
           <Stack.Screen name="first-win" options={{ animation: 'fade', gestureEnabled: false }} />
           <Stack.Screen name="trial" options={{ animation: 'slide_from_bottom', gestureEnabled: false }} />
+          <Stack.Screen name="paywall" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
           <Stack.Screen name="diary" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
           <Stack.Screen name="training-settings" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="history" options={{ animation: 'slide_from_right' }} />
